@@ -27,3 +27,7 @@ afeea48bbb9913ad	Lighting.TileReader.afeea48bbb9913ad
 e8c962358d862e3f	Lighting.TileReader.e8c962358d862e3f
 fb515ca95d694c18	Lighting.TileReader.fb515ca95d694c18
 ffd9788ba9fec033	Lighting.TileReader.ffd9788ba9fec033
+be6ce5d849d51127	Lighting.ShadowCascades.Checkerboard
+922e1d0ee1e19a85	Lighting.ShadowCascades.Alpha.Checkerboard
+34fb51b8a0312e82	Lighting.GI.Reprojection
+6f225b641c5b0708	Lighting.LocalLights

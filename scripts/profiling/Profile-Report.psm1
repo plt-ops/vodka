@@ -31,6 +31,15 @@ function New-ProfileSummary {
             } finally { $reader.Dispose() }
         }
     }
+    # Resolve raw hashes offline as well: older captures may predate a label.
+    $knownNames = @{}
+    $namesPath = Join-Path $PSScriptRoot 'shader-names.tsv'
+    if (Test-Path -LiteralPath $namesPath) {
+        foreach ($label in [IO.File]::ReadLines($namesPath)) {
+            $parts = $label -split "`t",2
+            if ($parts.Count -eq 2) { $knownNames[$parts[0]]=$parts[1] }
+        }
+    }
     $last = $null
     foreach ($line in @($lines | Sort-Object Time)) {
         $text = $line.Text
@@ -55,10 +64,14 @@ function New-ProfileSummary {
                 $name = $entry.Groups['name'].Value
                 $queue = if ($name.EndsWith(' (compute queue)')) { 'compute' } else { 'graphics' }
                 $name = $name -replace ' \(compute queue\)$',''
+                $rawName = $name
+                if ($name -match '^compute (?<hash>[0-9a-f]{16})$' -and $knownNames.ContainsKey($Matches.hash)) {
+                    $name = $knownNames[$Matches.hash]+' ['+$rawName+']'
+                }
                 $lighting = $name.Contains('Lighting.')
                 $ms = Number $entry.Groups['ms'].Value
                 if ($lighting) { $light[$queue] += $ms }
-                $passes.Add([pscustomobject]@{Phase=$phase;EndUtc=$line.Time.ToString('o');Queue=$queue;Name=$name;KnownLighting=$lighting;Frames=$frames;MsPerFrame=$ms;StretchesPerFrame=(Number $entry.Groups['count'].Value);LongestStretchMs=(Number $entry.Groups['max'].Value)})
+                $passes.Add([pscustomobject]@{Phase=$phase;EndUtc=$line.Time.ToString('o');Queue=$queue;Name=$name;RawName=$rawName;KnownLighting=$lighting;Frames=$frames;MsPerFrame=$ms;StretchesPerFrame=(Number $entry.Groups['count'].Value);LongestStretchMs=(Number $entry.Groups['max'].Value)})
             }
             $timings.Add([pscustomobject]@{Phase=$phase;EndUtc=$line.Time.ToString('o');Frames=$frames;GraphicsQueueMs=(Number $m.graphics);ComputeQueueMs=(Number $m.compute);KnownLightingGraphicsLowerBoundMs=$light.graphics;KnownLightingComputeLowerBoundMs=$light.compute;MissingMarksPerFrame=(Number $m.full)})
         }

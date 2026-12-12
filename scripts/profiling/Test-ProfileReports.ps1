@@ -19,7 +19,7 @@ $lines=@(
  (Interval '2026-12-12T00:00:10Z' 100 100.0 120.0),
  (Gpu '2026-12-12T00:00:10.001Z' 100 10.00 4.00 3.000 '; Lighting.TileReader [compute abc] (compute queue) 2.000 (2.0, 0.100)'),
  (Interval '2026-12-12T00:00:20Z' 200 40.0 70.0),
- (Gpu '2026-12-12T00:00:20.001Z' 200 20.00 8.00 6.000 ''),
+ (Gpu '2026-12-12T00:00:20.001Z' 200 20.00 8.00 6.000 '; compute be6ce5d849d51127 2.000 (1.0, 2.500)'),
  (Interval '2026-12-12T00:00:33Z' 100 999.0 999.0),
  (Interval '2026-12-12T00:00:40Z' 100 50.0 60.0)
 )
@@ -38,8 +38,9 @@ $content=Get-Content $summary -Raw
 Assert ($content.Contains('30.00 FPS')) 'Weighted present FPS failed.'
 Assert ($content.Contains('100.00 ms')) 'Worst-window percentile must not become an aggregate percentile.'
 Assert ($content.Contains('16.667 ms/frame')) 'Frame-weighted graphics timing failed.'
-Assert ($content.Contains('5.000 ms/frame')) 'Known lighting weighting failed.'
+Assert ($content.Contains('6.333 ms/frame')) 'Known lighting weighting failed.'
 Assert ($content.Contains('No matched GPU timing reports')) 'Missing timing must stay distinct from zero.'
+Assert (@($p|Where-Object RawName -eq 'compute be6ce5d849d51127').Count -eq 1) 'Offline hash resolution must preserve raw names.'
 # Control and empty captures must also yield an honest report.
 $state.timing='Off';$state.phases=@()
 $state|ConvertTo-Json -Depth 6|Set-Content (Join-Path $fixture 'measurement.json')
