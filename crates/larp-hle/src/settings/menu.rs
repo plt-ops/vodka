@@ -834,7 +834,7 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
             "Button prompts",
             mnk::prompt_mode().as_str().to_owned(),
             "next start",
-            "On-screen icon style: auto (PC key caps with bindings.ini), keys, xbox, or playstation.",
+            "On-screen icon style: auto (PC key caps with bindings.ini), keys, xbox, playstation, or switch (positional Switch Pro labels).",
         ),
         ControlRow::Bind(i) => {
             let m = mnk::CONTROLS[i];

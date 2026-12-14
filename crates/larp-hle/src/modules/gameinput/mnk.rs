@@ -343,10 +343,12 @@ pub enum PromptMode {
     Xbox,
     /// PlayStation DualSense / DualShock symbols.
     PlayStation,
+    /// Switch Pro printed labels for positional XInput.
+    Switch,
 }
 
 impl PromptMode {
-    pub(crate) const ALL: [Self; 4] = [Self::Auto, Self::Keys, Self::Xbox, Self::PlayStation];
+    pub(crate) const ALL: [Self; 5] = [Self::Auto, Self::Keys, Self::Xbox, Self::PlayStation, Self::Switch];
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -354,6 +356,7 @@ impl PromptMode {
             Self::Keys => "keys",
             Self::Xbox => "xbox",
             Self::PlayStation => "playstation",
+            Self::Switch => "switch",
         }
     }
 
@@ -363,6 +366,7 @@ impl PromptMode {
             "keys" | "keycaps" | "keyboard" | "kb" => Self::Keys,
             "xbox" => Self::Xbox,
             "playstation" | "ps" | "dualsense" => Self::PlayStation,
+            "switch" | "switch-pro" | "nintendo" => Self::Switch,
             _ => return None,
         })
     }
@@ -4835,6 +4839,9 @@ mod tests {
         for (style, expected) in [
             ("xbox", PromptMode::Xbox),
             ("playstation", PromptMode::PlayStation),
+            ("switch", PromptMode::Switch),
+            ("switch-pro", PromptMode::Switch),
+            ("nintendo", PromptMode::Switch),
             ("auto", PromptMode::Auto),
             ("keys", PromptMode::Auto),
         ] {

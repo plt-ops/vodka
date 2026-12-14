@@ -125,6 +125,7 @@ fn choice_code(style: Option<Style>) -> u8 {
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
+        Some(Style::Switch) => 3,
     }
 }
 
@@ -136,6 +137,7 @@ fn log_choice(style: Option<Style>) {
     match style {
         None => tracing::info!("prompts: the title loads the icon movie with its Xbox pictures"),
         Some(Style::KeyCaps) => tracing::info!("prompts: the title loads the icon movie with key caps"),
+        Some(Style::Switch) => tracing::info!("prompts: the title loads the icon movie with Switch Pro labels"),
         Some(Style::PlayStation) => {
             tracing::info!("prompts: the title loads the icon movie with PlayStation symbols");
         }
@@ -445,6 +447,7 @@ fn redrawn(
                     bytes = redrawn.len(),
                     "prompts: key caps drawn into the icon movie"
                 ),
+                Style::Switch => tracing::info!(bytes = redrawn.len(), "prompts: Switch Pro labels drawn into the icon movie"),
                 Style::PlayStation => tracing::info!(
                     bytes = redrawn.len(),
                     "prompts: PlayStation symbols drawn into the icon movie"
@@ -670,14 +673,19 @@ extern "system" fn movie_address(this: *mut c_void, out: *mut UiString, location
 
 /// Which icon numbers each look ([`look_index`]) is exported under in every
 /// icon movie served, as bits; none until one is made.
-static EXPORTED: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+static EXPORTED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 fn look_index(style: Option<Style>) -> usize {
     match style {
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
+        Some(Style::Switch) => 3,
     }
+}
+
+fn marker_index(style: Option<Style>) -> usize {
+    if style == Some(Style::Switch) { super::SWITCH_LOOK } else { look_index(style) }
 }
 
 fn note_exported(exported: &[Exported]) {
@@ -702,12 +710,12 @@ fn live_names() -> &'static [Box<[u8]>] {
 /// look picked now.
 fn redirected(name: &[u8]) -> Option<&'static [u8]> {
     if name == LOOK_PROBE {
-        return Some(LOOK_MARKERS[look_index(pick())]);
+        return Some(LOOK_MARKERS[marker_index(pick())]);
     }
     if let Some(number) = super::cap_number(name) {
         let marker = match pick() {
             Some(Style::KeyCaps) => super::KeyCapLayout(super::KEY_CAPS.load(Ordering::Relaxed)).marker(number),
-            controller => look_index(controller),
+            controller => marker_index(controller),
         };
         return Some(LOOK_MARKERS[marker]);
     }
@@ -947,6 +955,7 @@ mod tests {
             None => 0,
             Some(Style::KeyCaps) => 1,
             Some(Style::PlayStation) => 2,
+            Some(Style::Switch) => 3,
         };
         WANTED.store(code, Ordering::Relaxed);
     }
@@ -964,10 +973,11 @@ mod tests {
         assert!(
             CHOICE
                 .set(Choice {
-                    styles: vec![Style::KeyCaps, Style::PlayStation],
+                    styles: vec![Style::KeyCaps, Style::PlayStation, Style::Switch],
                     pick: Box::new(|| match WANTED.load(Ordering::Relaxed) {
                         1 => Some(Style::KeyCaps),
                         2 => Some(Style::PlayStation),
+                        3 => Some(Style::Switch),
                         _ => None,
                     }),
                 })
@@ -1034,6 +1044,8 @@ mod tests {
         let class = [ICON_CLASS, number.to_string().as_bytes()].concat();
         let live = icon_class(LIVE_PLATFORM, number);
         assert_eq!(redirected(&class).map(<[u8]>::to_vec), Some(live));
+        want(Some(Style::Switch));
+        assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::SWITCH_LOOK]));
         want(Some(Style::PlayStation));
         assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[2]));
         want(Some(Style::KeyCaps));

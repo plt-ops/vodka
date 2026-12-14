@@ -94,6 +94,8 @@ enum Symbol {
 /// What an icon becomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Redraw {
+    /// Replace only the lettering, preserving the original frame.
+    Label(&'static str),
     /// The front shape becomes the symbol.
     Face(Symbol),
     /// The back shape becomes a tag in the frame's colour and the front
@@ -142,6 +144,25 @@ fn redraw(controls: &'static [PadControl]) -> Option<Redraw> {
     })
 }
 
+/// Printed Switch labels for an unchanged, positional XInput controller.
+fn switch_redraw(controls: &'static [PadControl]) -> Option<Redraw> {
+    use PadControl as C;
+    Some(match controls {
+        [C::A] => Redraw::Label("B"),
+        [C::B] => Redraw::Label("A"),
+        [C::X] => Redraw::Label("Y"),
+        [C::Y] => Redraw::Label("X"),
+        [C::LeftShoulder] => Redraw::Bumper("L"),
+        [C::RightShoulder] => Redraw::Bumper("R"),
+        [C::LeftTrigger] => Redraw::Trigger("ZL"),
+        [C::RightTrigger] => Redraw::Trigger("ZR"),
+        [C::LeftStick] => Redraw::Stick("L"),
+        [C::RightStick] => Redraw::Stick("R"),
+        [C::Menu] => Redraw::Bumper("+"),
+        [C::View] => Redraw::Bumper("-"),
+        _ => return None,
+    })
+}
 /// Twice the signed area of a polygon: above zero when it runs clockwise
 /// on the screen (y down).
 fn turning(points: &[Twips]) -> f64 {
@@ -605,6 +626,7 @@ fn redrawn(
             .map(|&shape| gfx::shape(shape, rgba, &[]))
     };
     Some(match redraw {
+        Redraw::Label(text) => vec![drawn(&lettering(text, glyphs, room)?.concat())?],
         Redraw::Face(face) => vec![drawn(&symbol(face, middle(frame), disc))?],
         Redraw::Stick(text) => {
             let [x, y] = CELL_MIDDLE;
@@ -735,8 +757,25 @@ pub(crate) fn playstation(
     movie: &[u8],
     glyph: &dyn Fn(char) -> Option<Glyph>,
 ) -> Result<Vec<u8>, Refusal> {
+    redraw_movie(movie, glyph, "LR123", redraw)
+}
+
+/// Switch Pro labels only: never remaps the controller's input.
+pub(crate) fn switch(
+    movie: &[u8],
+    glyph: &dyn Fn(char) -> Option<Glyph>,
+) -> Result<Vec<u8>, Refusal> {
+    redraw_movie(movie, glyph, "ABXYLRZ+-", switch_redraw)
+}
+
+fn redraw_movie(
+    movie: &[u8],
+    glyph: &dyn Fn(char) -> Option<Glyph>,
+    alphabet: &str,
+    select: fn(&'static [PadControl]) -> Option<Redraw>,
+) -> Result<Vec<u8>, Refusal> {
     let Icons { movie, icons } = read_icons(movie)?;
-    let glyphs: HashMap<char, Glyph> = "LR123"
+    let glyphs: HashMap<char, Glyph> = alphabet
         .chars()
         .filter_map(|character| Some((character, glyph(character)?)))
         .collect();
@@ -754,7 +793,7 @@ pub(crate) fn playstation(
     let bodies: Vec<ShapeBody> = icons
         .iter()
         .filter_map(|(number, shapes)| {
-            let redraw = redraw(controls(*number)?)?;
+            let redraw = select(controls(*number)?)?;
             // What each redrawn icon was made of, once (the title reads the movie once): a
             // shape drawn in a colour that does not suit it is found from here. `tracing` is a
             // Windows-only dependency of this crate, so the log is too.
@@ -767,7 +806,7 @@ pub(crate) fn playstation(
                     shapes = shapes.len(),
                     back = ?colour(shapes.first()),
                     front = ?colour(shapes.last()),
-                    "prompts: PlayStation icon"
+                    "prompts: controller icon"
                 );
             }
             redrawn(&movie, redraw, shapes, &glyphs, stick_disc)
@@ -885,6 +924,43 @@ pub(crate) mod tests {
         Movie::parse(movie).unwrap().shape_look(id)
     }
 
+    #[test]
+    fn switch_labels_match_printed_positional_buttons() {
+        use PadControl as C;
+        use super::{switch_redraw, Redraw};
+        for (controls, label) in [(&[C::A][..], "B"), (&[C::B][..], "A"), (&[C::X][..], "Y"), (&[C::Y][..], "X")] {
+            assert_eq!(switch_redraw(controls), Some(Redraw::Label(label)));
+        }
+        assert_eq!(switch_redraw(&[C::LeftTrigger]), Some(Redraw::Trigger("ZL")));
+        assert_eq!(switch_redraw(&[C::RightTrigger]), Some(Redraw::Trigger("ZR")));
+        assert_eq!(switch_redraw(&[C::Menu]), Some(Redraw::Bumper("+")));
+        assert_eq!(switch_redraw(&[C::View]), Some(Redraw::Bumper("-")));
+    }
+
+    #[test]
+    fn switch_redraw_preserves_face_frames_and_directional_icons() {
+        let original = title_like();
+        let changed = super::switch(&original, &square).unwrap();
+        for (number, shapes) in known_icons() {
+            let controls = controls(number).unwrap();
+            if super::switch_redraw(controls).is_some() {
+                assert!(shapes.iter().any(|&id| look(&original, id) != look(&changed, id)), "icon {number}");
+                if matches!(controls, [PadControl::A | PadControl::B | PadControl::X | PadControl::Y]) {
+                    for &id in &shapes[..shapes.len() - 1] {
+                        assert_eq!(look(&original, id), look(&changed, id), "frame {number}");
+                    }
+                }
+            } else {
+                for id in shapes { assert_eq!(look(&original, id), look(&changed, id), "direction {number}"); }
+            }
+        }
+    }
+
+    #[test]
+    fn switch_missing_glyphs_leaves_original_icons() {
+        let original = title_like();
+        assert_eq!(super::switch(&original, &|_| None), Err(Refusal::NothingDrawn));
+    }
     #[test]
     fn every_redrawn_icon_changes_and_the_sticks_directions_keep_theirs() {
         let original = title_like();

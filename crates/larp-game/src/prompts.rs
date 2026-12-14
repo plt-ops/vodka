@@ -37,6 +37,8 @@ pub enum Style {
     KeyCaps,
     /// A PlayStation pad's symbols, in the title's own button frames.
     PlayStation,
+    /// Switch Pro labels for a positional Xbox input layout; input is unchanged.
+    Switch,
 }
 
 impl Style {
@@ -53,6 +55,7 @@ impl Style {
         match self {
             Self::KeyCaps => key_caps(movie, glyph),
             Self::PlayStation => playstation::playstation(movie, glyph),
+            Self::Switch => playstation::switch(movie, glyph),
         }
     }
 }
@@ -735,6 +738,7 @@ pub(crate) fn alternate_platform(style: Option<Style>) -> &'static [u8] {
         None => b"platform_xbox",
         Some(Style::KeyCaps) => b"platform_keys",
         Some(Style::PlayStation) => b"platform_ps5x",
+        Some(Style::Switch) => b"platform_swpx",
     }
 }
 
@@ -749,12 +753,13 @@ pub(crate) const LIVE_PLATFORM: &[u8] = b"platform_live";
 /// with the marker of the look picked now ([`LOOK_MARKERS`]).
 pub(crate) const LOOK_PROBE: &[u8] = b"larp_look.Current";
 
-/// Three standard looks plus the current on-foot and driving key caps.
-pub(crate) const LOOK_MARKERS: [&[u8]; LITERAL_LOOK + 1] = [
+/// Switch is appended after the packed keyboard looks so their codes stay stable.
+pub(crate) const SWITCH_LOOK: usize = LITERAL_LOOK + 1;
+pub(crate) const LOOK_MARKERS: [&[u8]; SWITCH_LOOK + 1] = [
     b"larp_look.L0", b"larp_look.L1", b"larp_look.L2", b"larp_look.L3", b"larp_look.L4",
     b"larp_look.L5", b"larp_look.L6", b"larp_look.L7", b"larp_look.L8", b"larp_look.L9",
     b"larp_look.L10", b"larp_look.L11", b"larp_look.L12", b"larp_look.L13",
-    b"larp_look.L14", b"larp_look.L15", b"larp_look.L16", b"larp_look.L17",
+    b"larp_look.L14", b"larp_look.L15", b"larp_look.L16", b"larp_look.L17", b"larp_look.L18",
 ];
 
 const CAP_PROBE: &[u8] = b"larp_look.Cap";
@@ -813,13 +818,19 @@ fn live_classes(abc: &mut Abc, numbers: &[(u32, Vec<Vec<u8>>)]) -> Option<()> {
         };
         abc.class(marker, &object, constructor, &[], Vec::new())?;
     }
-    // Most icons retain their original three children. Only the small
-    // group with alternate key caps needs the rest. No glyph work per frame.
-    for (count, base_name) in [(3, LIVE_BASE), (LOOK_MARKERS.len(), &b"larp_live.GameplayIcon"[..])] {
-        if !numbers.iter().any(|(_, classes)| classes.len() == count) {
+    // Append Switch after the keyboard looks, preserving their packed 4-bit codes.
+    // Ordinary icons need only the three original looks plus Switch.
+    let standard = [markers[0], markers[1], markers[2], markers[SWITCH_LOOK]];
+    for (look_markers, base_name) in [
+        (&markers[..3], LIVE_BASE),
+        (&standard[..], LIVE_BASE),
+        (&markers[..SWITCH_LOOK], &b"larp_live.GameplayIcon"[..]),
+        (&markers[..], &b"larp_live.GameplayIcon"[..]),
+    ] {
+        if !numbers.iter().any(|(_, classes)| classes.len() == look_markers.len()) {
             continue;
         }
-        live_base(abc, numbers, &sprite, &markers[..count], base_name)?;
+        live_base(abc, numbers, &sprite, look_markers, base_name)?;
     }
     Some(())
 }
@@ -934,7 +945,7 @@ fn live_base(
             let class = abc.class_name(class)?;
             code = code.getlex(class);
         }
-        let probe = if count == 3 { abc.string(LOOK_PROBE) } else { abc.string(&cap_probe(*number)?) };
+        let probe = if count <= 4 { abc.string(LOOK_PROBE) } else { abc.string(&cap_probe(*number)?) };
         code = code.pushstring(probe).constructsuper(count as u32 + 1).returnvoid();
         let constructor = Body {
             parameters: 0,
@@ -1073,6 +1084,9 @@ pub(crate) fn with_alternates(
             let mut classes = LOOKS.map(class).to_vec();
             if key_icons & (1 << number) != 0 && PAD_ICONS.contains(&number) {
                 add_gameplay_caps(&mut classes, number, key_icons, driving_icons);
+            }
+            if looks.iter().any(|(style, _)| *style == Some(Style::Switch)) {
+                classes.push(class(Some(Style::Switch)));
             }
             (number, classes)
         })
@@ -1257,7 +1271,8 @@ mod tests {
         assert_eq!(cap_number(b"larp_look.Capx0"), None);
         assert_eq!(cap_number(b"larp_look.Cap"), None);
         let car = KeyCapLayout::driving_with_literals(Some, &[7, 5]);
-        assert_eq!(car.marker(7), super::LOOK_MARKERS.len() - 1);
+        assert_eq!(car.marker(7), super::LITERAL_LOOK);
+        assert!(super::SWITCH_LOOK > super::LITERAL_LOOK);
         assert_eq!(car.driving_label(7), Some(7));
         assert_eq!(car.driving_label(5), Some(5));
         for source in super::DRIVE_SOURCES {
@@ -1824,6 +1839,28 @@ mod tests {
         assert!(!missing.classes().unwrap().iter().any(|(_, name)| *name == literal.as_slice()));
     }
 
+    #[test]
+    fn switch_exports_stay_separate_from_keyboard_and_playstation_looks() {
+        use super::{Style, SWITCH_LOOK, LITERAL_LOOK, LOOK_MARKERS, alternate_platform, with_alternates};
+        use larp_formats::gfx::Movie;
+        let own = super::playstation::tests::title_like();
+        let keys = Style::KeyCaps.redraw(&own, &square).unwrap();
+        let ps = Style::PlayStation.redraw(&own, &square).unwrap();
+        let switch = Style::Switch.redraw(&own, &square).unwrap();
+        let looks: [(Option<Style>, &[u8]); 4] = [
+            (None, &own), (Some(Style::KeyCaps), &keys),
+            (Some(Style::PlayStation), &ps), (Some(Style::Switch), &switch),
+        ];
+        let (combined, exported) = with_alternates(&switch, &looks, Some(&keys)).unwrap();
+        assert_eq!(exported.len(), 4);
+        assert_eq!(SWITCH_LOOK, LITERAL_LOOK + 1);
+        let movie = Movie::parse(&combined).unwrap();
+        let classes = movie.classes().unwrap();
+        for (style, _) in looks {
+            assert!(classes.iter().any(|(_, name)| name.starts_with(alternate_platform(style))));
+        }
+        assert_eq!(LOOK_MARKERS[SWITCH_LOOK], b"larp_look.L18");
+    }
     #[test]
     fn the_served_icon_movie_exports_every_look_under_its_own_classes() {
         use larp_formats::gfx::{Change, Movie};
