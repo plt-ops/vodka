@@ -1521,6 +1521,7 @@ pub fn bound_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
         return Vec::new();
     };
     larp_game::prompts::use_driving_keys(driving_keys_of(&b));
+    larp_game::prompts::use_context_keys(menu_keys_of(&b), aircraft_keys_of(&b));
     bound_keys_of(&b)
 }
 
@@ -1663,6 +1664,62 @@ fn bound_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
     ]
 }
 
+/// Menu keys are real bound alternatives, ordered for their menu meaning.
+fn menu_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    use larp_core::pad::PadControl as C;
+    let mut keys = bound_keys_of(b);
+    for (control, preferred) in [(C::A, 0x0D), (C::B, 0x08)] {
+        if let Some((_, bound)) = keys.iter_mut().find(|(c, _)| *c == control)
+            && let Some(index) = bound.iter().position(|&vk| vk == preferred)
+        {
+            let vk = bound.remove(index); bound.insert(0, vk);
+        }
+    }
+    keys
+}
+
+/// The same resolved keys used by eval_pad, with only the label order changed.
+fn aircraft_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    use larp_core::pad::PadControl as C;
+    let mut keys = bound_keys_of(b);
+    let yaw = [b.aircraft_yaw_left, b.aircraft_yaw_right];
+    for (control, bound) in &mut keys {
+        // Consumed flight keys no longer press their original pad buttons.
+        if matches!(control, C::A | C::B | C::X | C::Y | C::LeftShoulder | C::RightShoulder | C::LeftStick | C::RightStick | C::Menu | C::View) {
+            *bound = bound.iter().copied().filter(|vk| !yaw.contains(vk) && *vk != b.flight.fire_fallback)
+                .map(|vk| b.flight.remaining(vk)).filter(|&vk| vk != 0).collect();
+        }
+        let mut prefer = |preferred: Vec<u8>| {
+            let mut combined = preferred;
+            combined.extend(bound.iter().copied());
+            let mut unique = Vec::new();
+            for vk in combined { if vk != 0 && !unique.contains(&vk) { unique.push(vk); } }
+            *bound = unique;
+        };
+        match control {
+            C::X => prefer(vec![b.aircraft_yaw_left]),
+            C::B => prefer(vec![b.aircraft_yaw_right]),
+            C::RightShoulder => prefer(vec![b.flight.fire_fallback]),
+            C::LeftStick => prefer(vec![b.flight.gear]),
+            C::A => {
+                if bound.contains(&0x0D) { let at = bound.iter().position(|&vk| vk == 0x0D).unwrap(); bound.swap(0, at); }
+            }
+            C::LeftStickUp if !b.flight.pitch[0].is_empty() => *bound = b.flight.pitch[0].clone(),
+            C::LeftStickDown if !b.flight.pitch[1].is_empty() => *bound = b.flight.pitch[1].clone(),
+            C::RightTrigger if !b.flight.pitch[0].is_empty() => prefer(b.axes[5].clone()),
+            C::LeftTrigger if !b.flight.pitch[0].is_empty() => prefer(b.axes[4].clone()),
+            _ => {}
+        }
+    }
+    keys
+}
+
+fn prompt_context(ui: UiMode, in_world: bool, seat: Seat, quick_nav: bool, radial: bool) -> larp_game::prompts::KeyContext {
+    use larp_game::prompts::KeyContext;
+    if ui != UiMode::None || !in_world { KeyContext::Menu }
+    else if seat == Seat::AircraftPilot && !quick_nav && !radial { KeyContext::Aircraft }
+    else { KeyContext::Gameplay }
+}
 pub(crate) fn bindings_path() -> Option<PathBuf> {
     store().map(|live| live.path.clone())
 }
@@ -2601,6 +2658,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         larp_game::prompts::KeyCapLayout::default()
     };
     caps.show();
+    prompt_context(ui, in_world, seat, quick_nav, radial_wheel).show();
     if gameplay && !analog {
         gameplay_controls.blocked_triggers = m.triggers.held_over;
     }
@@ -4834,6 +4892,81 @@ mod tests {
         assert_eq!(air_qnav.buttons, DOWN | X | RIGHT_SHOULDER);
     }
 
+    #[test]
+    fn menu_captions_prefer_real_enter_backspace_without_changing_gameplay() {
+        use larp_core::pad::PadControl as C;
+        let b = parse(DEFAULT_BINDINGS_INI).unwrap();
+        let keys = menu_keys_of(&b);
+        let first = |table: &[(C, Vec<u8>)], control| table.iter().find(|(c, _)| *c == control).unwrap().1.first().copied();
+        assert_eq!(first(&keys, C::A), Some(13));
+        assert_eq!(first(&keys, C::B), Some(8));
+        assert_eq!(first(&bound_keys_of(&b), C::A), Some(16));
+        assert_eq!(first(&bound_keys_of(&b), C::B), Some(b'R'));
+        let custom = menu_keys_of(&parse("A = P\nB = O\n").unwrap());
+        assert_eq!(first(&custom, C::A), Some(b'P'));
+        assert_eq!(first(&custom, C::B), Some(b'O'));
+    }
+
+    #[test]
+    fn aircraft_captions_name_the_keys_that_really_press_each_control() {
+        use larp_core::pad::PadControl as C;
+        let b = parse(DEFAULT_BINDINGS_INI).unwrap();
+        let keys = aircraft_keys_of(&b);
+        let first = |control| keys.iter().find(|(c, _)| *c == control).unwrap().1[0];
+        for (control, vk, button) in [
+            (C::A, 13, A), (C::B, b'E', B), (C::X, b'Q', X),
+            (C::LeftStick, b'G', LEFT_STICK), (C::RightShoulder, 0x20, RIGHT_SHOULDER),
+            (C::RightStick, b'C', RIGHT_STICK),
+        ] {
+            assert_eq!(first(control), vk, "{control:?}");
+            let input = flight_pad(&b, &[vk], Seat::AircraftPilot, UiMode::None);
+            assert_ne!(input.buttons & button, 0, "{control:?} caption must press its button");
+        }
+        for (control, vk, axis) in [
+            (C::RightTrigger, b'W', 0), (C::LeftTrigger, b'S', 1),
+            (C::LeftStickUp, 0x10, 2), (C::LeftStickDown, 0x11, 3),
+        ] {
+            assert_eq!(first(control), vk);
+            let input = flight_pad(&b, &[key_sides(vk)[0]], Seat::AircraftPilot, UiMode::None);
+            let value = [input.right_trigger, input.left_trigger, input.left_y, -input.left_y][axis];
+            assert_eq!(value, 1.0, "{control:?} caption must drive its axis");
+        }
+    }
+
+    #[test]
+    fn aircraft_captions_follow_rebinding_and_do_not_invent_disabled_keys() {
+        use larp_core::pad::PadControl as C;
+        let mut file = DEFAULT_BINDINGS_INI.to_owned();
+        for (key, value) in [("AircraftYawLeft", "Z"), ("AircraftYawRight", "T"), ("AircraftGear", "H"), ("AircraftPitchForward", "Num8"), ("AircraftPitchBack", "Num2")] {
+            file = upsert_ini_key(&file, key, &[], value);
+        }
+        let b = parse(&file).unwrap();
+        let keys = aircraft_keys_of(&b);
+        let first = |control| keys.iter().find(|(c, _)| *c == control).unwrap().1.first().copied();
+        for (control, expected) in [(C::X, b'Z'), (C::B, b'T'), (C::LeftStick, b'H'), (C::LeftStickUp, 0x68), (C::LeftStickDown, 0x62)] {
+            assert_eq!(first(control), Some(expected));
+        }
+        let off = upsert_ini_key(DEFAULT_BINDINGS_INI, "AircraftPitchForward", &[], "none");
+        let off = upsert_ini_key(&off, "AircraftGear", &[], "none");
+        let off = parse(&off).unwrap();
+        let keys = aircraft_keys_of(&off);
+        assert_eq!(keys.iter().find(|(c, _)| *c == C::RightTrigger).unwrap().1[0], 1);
+        assert!(keys.iter().all(|(_, keys)| !keys.contains(&0)));
+    }
+
+    #[test]
+    fn prompt_context_is_menu_or_pilot_only_and_yields_to_quick_nav() {
+        use larp_game::prompts::KeyContext as K;
+        assert_eq!(prompt_context(UiMode::Menu, true, Seat::AircraftPilot, false, false), K::Menu);
+        assert_eq!(prompt_context(UiMode::Map, true, Seat::AircraftPilot, false, false), K::Menu);
+        assert_eq!(prompt_context(UiMode::None, false, Seat::None, false, false), K::Menu);
+        assert_eq!(prompt_context(UiMode::None, true, Seat::AircraftPilot, false, false), K::Aircraft);
+        assert_eq!(prompt_context(UiMode::None, true, Seat::AircraftPilot, true, false), K::Gameplay);
+        assert_eq!(prompt_context(UiMode::None, true, Seat::AircraftPilot, false, true), K::Gameplay);
+        for seat in [Seat::None, Seat::Passenger, Seat::Driver, Seat::BoatDriver] {
+            assert_eq!(prompt_context(UiMode::None, true, seat, false, false), K::Gameplay);
+        }
+    }
     #[test]
     fn controller_prompts_are_independent_of_keyboard_input() {
         for (style, expected) in [

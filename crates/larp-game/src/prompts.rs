@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use larp_core::pad::{
     PadControl, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
@@ -39,6 +39,10 @@ pub enum Style {
     PlayStation,
     /// Switch Pro labels for a positional Xbox input layout; input is unchanged.
     Switch,
+    /// Prepared keyboard labels for menu actions.
+    MenuKeys,
+    /// Prepared keyboard labels for aircraft controls.
+    AircraftKeys,
 }
 
 impl Style {
@@ -56,6 +60,8 @@ impl Style {
             Self::KeyCaps => key_caps(movie, glyph),
             Self::PlayStation => playstation::playstation(movie, glyph),
             Self::Switch => playstation::switch(movie, glyph),
+            Self::MenuKeys => draw_key_caps(movie, glyph, &|controls| labels_for(MENU_KEYS.get().map(Vec::as_slice), controls)),
+            Self::AircraftKeys => draw_key_caps(movie, glyph, &|controls| labels_for(AIRCRAFT_KEYS.get().map(Vec::as_slice), controls)),
         }
     }
 }
@@ -268,6 +274,41 @@ pub fn use_bound_keys(keys: Vec<(PadControl, Vec<u8>)>) -> bool {
 // mapping into the movie's prebuilt labels. Zero selects the usual key cap.
 static DRIVING_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
 static KEY_CAPS: AtomicU64 = AtomicU64::new(0);
+static MENU_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
+static AIRCRAFT_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
+static KEY_CONTEXT: AtomicU8 = AtomicU8::new(0);
+
+/// Only chooses a prepared keyboard picture; never changes an input binding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum KeyContext {
+    #[default]
+    Gameplay,
+    Menu,
+    Aircraft,
+}
+
+impl KeyContext {
+    pub fn show(self) { KEY_CONTEXT.store(self as u8, Ordering::Relaxed); }
+}
+
+pub fn use_context_keys(menu: Vec<(PadControl, Vec<u8>)>, aircraft: Vec<(PadControl, Vec<u8>)>) {
+    let _ = MENU_KEYS.set(menu);
+    let _ = AIRCRAFT_KEYS.set(aircraft);
+}
+
+fn context_style(style: Option<Style>, context: u8) -> Option<Style> {
+    if style != Some(Style::KeyCaps) { return style; }
+    match context {
+        1 => Some(Style::MenuKeys),
+        2 => Some(Style::AircraftKeys),
+        _ => style,
+    }
+}
+
+pub(crate) fn current_key_style(style: Option<Style>) -> Option<Style> {
+    context_style(style, KEY_CONTEXT.load(Ordering::Relaxed))
+}
 // Title icon numbers in 0x3000..0x300f source order.
 const PAD_ICONS: [u32; 16] = [4, 7, 5, 6, 33, 31, 30, 32, 34, 35, 16, 36, 37, 25, 39, 38];
 // The nine classic action sources in native_actions::FOOT. The runtime
@@ -739,6 +780,8 @@ pub(crate) fn alternate_platform(style: Option<Style>) -> &'static [u8] {
         Some(Style::KeyCaps) => b"platform_keys",
         Some(Style::PlayStation) => b"platform_ps5x",
         Some(Style::Switch) => b"platform_swpx",
+        Some(Style::MenuKeys) => b"platform_menu",
+        Some(Style::AircraftKeys) => b"platform_flyt",
     }
 }
 
@@ -755,11 +798,13 @@ pub(crate) const LOOK_PROBE: &[u8] = b"larp_look.Current";
 
 /// Switch is appended after the packed keyboard looks so their codes stay stable.
 pub(crate) const SWITCH_LOOK: usize = LITERAL_LOOK + 1;
-pub(crate) const LOOK_MARKERS: [&[u8]; SWITCH_LOOK + 1] = [
+pub(crate) const MENU_LOOK: usize = SWITCH_LOOK + 1;
+pub(crate) const AIRCRAFT_LOOK: usize = MENU_LOOK + 1;
+pub(crate) const LOOK_MARKERS: [&[u8]; AIRCRAFT_LOOK + 1] = [
     b"larp_look.L0", b"larp_look.L1", b"larp_look.L2", b"larp_look.L3", b"larp_look.L4",
     b"larp_look.L5", b"larp_look.L6", b"larp_look.L7", b"larp_look.L8", b"larp_look.L9",
     b"larp_look.L10", b"larp_look.L11", b"larp_look.L12", b"larp_look.L13",
-    b"larp_look.L14", b"larp_look.L15", b"larp_look.L16", b"larp_look.L17", b"larp_look.L18",
+    b"larp_look.L14", b"larp_look.L15", b"larp_look.L16", b"larp_look.L17", b"larp_look.L18", b"larp_look.L19", b"larp_look.L20",
 ];
 
 const CAP_PROBE: &[u8] = b"larp_look.Cap";
@@ -802,7 +847,7 @@ pub(crate) struct Exported {
 /// of that icon in each look (`classes`: the class of each look of
 /// [`LOOKS`]) and show the one whose marker the probe answers with, frame
 /// by frame.
-fn live_classes(abc: &mut Abc, numbers: &[(u32, Vec<Vec<u8>>)]) -> Option<()> {
+fn live_classes(abc: &mut Abc, numbers: &[(u32, Vec<Vec<u8>>)], extras: &[usize]) -> Option<()> {
     let object = abc.ancestry(&SPRITE_ASSET_ANCESTRY[..1]);
     let sprite = abc.ancestry(&SPRITE_ASSET_ANCESTRY[..6]);
     let markers: Vec<u32> = LOOK_MARKERS
@@ -818,19 +863,17 @@ fn live_classes(abc: &mut Abc, numbers: &[(u32, Vec<Vec<u8>>)]) -> Option<()> {
         };
         abc.class(marker, &object, constructor, &[], Vec::new())?;
     }
-    // Append Switch after the keyboard looks, preserving their packed 4-bit codes.
-    // Ordinary icons need only the three original looks plus Switch.
-    let standard = [markers[0], markers[1], markers[2], markers[SWITCH_LOOK]];
-    for (look_markers, base_name) in [
-        (&markers[..3], LIVE_BASE),
-        (&standard[..], LIVE_BASE),
-        (&markers[..SWITCH_LOOK], &b"larp_live.GameplayIcon"[..]),
-        (&markers[..], &b"larp_live.GameplayIcon"[..]),
+    // Context looks are appended after the packed keyboard routing slots.
+    // Only installed looks get children, leaving controller-only movies unchanged.
+    let extra_markers: Vec<_> = extras.iter().map(|&index| markers[index]).collect();
+    let standard: Vec<_> = markers[..3].iter().chain(&extra_markers).copied().collect();
+    let gameplay: Vec<_> = markers[..SWITCH_LOOK].iter().chain(&extra_markers).copied().collect();
+    for (look_markers, base_name, is_gameplay) in [
+        (&standard[..], LIVE_BASE, false),
+        (&gameplay[..], &b"larp_live.GameplayIcon"[..], true),
     ] {
-        if !numbers.iter().any(|(_, classes)| classes.len() == look_markers.len()) {
-            continue;
-        }
-        live_base(abc, numbers, &sprite, look_markers, base_name)?;
+        if !numbers.iter().any(|(_, classes)| classes.len() == look_markers.len()) { continue; }
+        live_base(abc, numbers, &sprite, look_markers, base_name, is_gameplay)?;
     }
     Some(())
 }
@@ -841,6 +884,7 @@ fn live_base(
     sprite: &[u32],
     markers: &[u32],
     base_name: &[u8],
+    gameplay: bool,
 ) -> Option<()> {
     let count = markers.len();
     let base = abc.class_name(base_name)?;
@@ -945,7 +989,7 @@ fn live_base(
             let class = abc.class_name(class)?;
             code = code.getlex(class);
         }
-        let probe = if count <= 4 { abc.string(LOOK_PROBE) } else { abc.string(&cap_probe(*number)?) };
+        let probe = if !gameplay { abc.string(LOOK_PROBE) } else { abc.string(&cap_probe(*number)?) };
         code = code.pushstring(probe).constructsuper(count as u32 + 1).returnvoid();
         let constructor = Body {
             parameters: 0,
@@ -1068,6 +1112,9 @@ pub(crate) fn with_alternates(
     let any = exported.iter().fold(0, |all, look| all | look.numbers);
     let key_icons = exported.iter().find(|look| look.style == Some(Style::KeyCaps))
         .map_or(0, |look| look.numbers);
+    let extra_styles: Vec<_> = [
+        (Style::Switch, SWITCH_LOOK), (Style::MenuKeys, MENU_LOOK), (Style::AircraftKeys, AIRCRAFT_LOOK),
+    ].into_iter().filter(|(style, _)| looks.iter().any(|(look, _)| *look == Some(*style))).collect();
     let live: Vec<_> = (0..u64::BITS)
         .filter(|number| any & (1 << number) != 0)
         .map(|number| {
@@ -1085,13 +1132,12 @@ pub(crate) fn with_alternates(
             if key_icons & (1 << number) != 0 && PAD_ICONS.contains(&number) {
                 add_gameplay_caps(&mut classes, number, key_icons, driving_icons);
             }
-            if looks.iter().any(|(style, _)| *style == Some(Style::Switch)) {
-                classes.push(class(Some(Style::Switch)));
-            }
+            for &(style, _) in &extra_styles { classes.push(class(Some(style))); }
             (number, classes)
         })
         .collect();
-    live_classes(&mut abc, &live).ok_or(Refusal::Unreadable)?;
+    let extras: Vec<_> = extra_styles.iter().map(|&(_, marker)| marker).collect();
+    live_classes(&mut abc, &live, &extras).ok_or(Refusal::Unreadable)?;
     let abc = abc.do_abc().ok_or(Refusal::Unreadable)?;
     let combined = movie.with_sprite_copies(&copies, &abc).ok_or(Refusal::Unreadable)?;
     Ok((combined, exported))
@@ -1842,6 +1888,20 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_contexts_never_change_controller_styles_or_packed_routes() {
+        use super::{Style, context_style, KeyContext};
+        for style in [None, Some(Style::Switch), Some(Style::PlayStation)] {
+            for context in [KeyContext::Gameplay, KeyContext::Menu, KeyContext::Aircraft] {
+                assert_eq!(context_style(style, context as u8), style);
+            }
+        }
+        assert_eq!(context_style(Some(Style::KeyCaps), KeyContext::Menu as u8), Some(Style::MenuKeys));
+        assert_eq!(context_style(Some(Style::KeyCaps), KeyContext::Aircraft as u8), Some(Style::AircraftKeys));
+        assert_eq!(context_style(Some(Style::KeyCaps), KeyContext::Gameplay as u8), Some(Style::KeyCaps));
+        assert_eq!(super::FOOT_LOOK, 3);
+        assert_eq!(super::LITERAL_LOOK, 17);
+    }
+    #[test]
     fn switch_exports_stay_separate_from_keyboard_and_playstation_looks() {
         use super::{Style, SWITCH_LOOK, LITERAL_LOOK, LOOK_MARKERS, alternate_platform, with_alternates};
         use larp_formats::gfx::Movie;
@@ -1849,12 +1909,15 @@ mod tests {
         let keys = Style::KeyCaps.redraw(&own, &square).unwrap();
         let ps = Style::PlayStation.redraw(&own, &square).unwrap();
         let switch = Style::Switch.redraw(&own, &square).unwrap();
-        let looks: [(Option<Style>, &[u8]); 4] = [
+        let menu = Style::MenuKeys.redraw(&own, &square).unwrap();
+        let aircraft = Style::AircraftKeys.redraw(&own, &square).unwrap();
+        let looks: [(Option<Style>, &[u8]); 6] = [
             (None, &own), (Some(Style::KeyCaps), &keys),
             (Some(Style::PlayStation), &ps), (Some(Style::Switch), &switch),
+            (Some(Style::MenuKeys), &menu), (Some(Style::AircraftKeys), &aircraft),
         ];
         let (combined, exported) = with_alternates(&switch, &looks, Some(&keys)).unwrap();
-        assert_eq!(exported.len(), 4);
+        assert_eq!(exported.len(), 6);
         assert_eq!(SWITCH_LOOK, LITERAL_LOOK + 1);
         let movie = Movie::parse(&combined).unwrap();
         let classes = movie.classes().unwrap();

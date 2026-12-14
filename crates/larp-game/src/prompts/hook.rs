@@ -126,6 +126,8 @@ fn choice_code(style: Option<Style>) -> u8 {
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
         Some(Style::Switch) => 3,
+        Some(Style::MenuKeys) => 4,
+        Some(Style::AircraftKeys) => 5,
     }
 }
 
@@ -137,6 +139,7 @@ fn log_choice(style: Option<Style>) {
     match style {
         None => tracing::info!("prompts: the title loads the icon movie with its Xbox pictures"),
         Some(Style::KeyCaps) => tracing::info!("prompts: the title loads the icon movie with key caps"),
+        Some(Style::MenuKeys | Style::AircraftKeys) => tracing::info!("prompts: prepared contextual keyboard labels"),
         Some(Style::Switch) => tracing::info!("prompts: the title loads the icon movie with Switch Pro labels"),
         Some(Style::PlayStation) => {
             tracing::info!("prompts: the title loads the icon movie with PlayStation symbols");
@@ -238,9 +241,14 @@ pub enum Refused {
 pub unsafe fn install(
     image: &LoadedImage,
     offsets: HookOffsets,
-    styles: Vec<Style>,
+    mut styles: Vec<Style>,
     pick: Pick,
 ) -> Result<(), Refused> {
+    if styles.contains(&Style::KeyCaps) {
+        for style in [Style::MenuKeys, Style::AircraftKeys] {
+            if !styles.contains(&style) { styles.push(style); }
+        }
+    }
     let assign_string = image.code_address(offsets.string_assign.0)?;
     let slot = offsets.movie_address_builder.0;
     // SAFETY: no title thread runs, per the caller.
@@ -447,6 +455,7 @@ fn redrawn(
                     bytes = redrawn.len(),
                     "prompts: key caps drawn into the icon movie"
                 ),
+                Style::MenuKeys | Style::AircraftKeys => tracing::info!(bytes = redrawn.len(), "prompts: contextual keyboard labels drawn"),
                 Style::Switch => tracing::info!(bytes = redrawn.len(), "prompts: Switch Pro labels drawn into the icon movie"),
                 Style::PlayStation => tracing::info!(
                     bytes = redrawn.len(),
@@ -673,7 +682,7 @@ extern "system" fn movie_address(this: *mut c_void, out: *mut UiString, location
 
 /// Which icon numbers each look ([`look_index`]) is exported under in every
 /// icon movie served, as bits; none until one is made.
-static EXPORTED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static EXPORTED: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
 fn look_index(style: Option<Style>) -> usize {
     match style {
@@ -681,11 +690,18 @@ fn look_index(style: Option<Style>) -> usize {
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
         Some(Style::Switch) => 3,
+        Some(Style::MenuKeys) => 4,
+        Some(Style::AircraftKeys) => 5,
     }
 }
 
 fn marker_index(style: Option<Style>) -> usize {
-    if style == Some(Style::Switch) { super::SWITCH_LOOK } else { look_index(style) }
+    match style {
+        Some(Style::Switch) => super::SWITCH_LOOK,
+        Some(Style::MenuKeys) => super::MENU_LOOK,
+        Some(Style::AircraftKeys) => super::AIRCRAFT_LOOK,
+        _ => look_index(style),
+    }
 }
 
 fn note_exported(exported: &[Exported]) {
@@ -710,10 +726,10 @@ fn live_names() -> &'static [Box<[u8]>] {
 /// look picked now.
 fn redirected(name: &[u8]) -> Option<&'static [u8]> {
     if name == LOOK_PROBE {
-        return Some(LOOK_MARKERS[marker_index(pick())]);
+        return Some(LOOK_MARKERS[marker_index(super::current_key_style(pick()))]);
     }
     if let Some(number) = super::cap_number(name) {
-        let marker = match pick() {
+        let marker = match super::current_key_style(pick()) {
             Some(Style::KeyCaps) => super::KeyCapLayout(super::KEY_CAPS.load(Ordering::Relaxed)).marker(number),
             controller => marker_index(controller),
         };
@@ -956,6 +972,8 @@ mod tests {
             Some(Style::KeyCaps) => 1,
             Some(Style::PlayStation) => 2,
             Some(Style::Switch) => 3,
+            Some(Style::MenuKeys) => 4,
+            Some(Style::AircraftKeys) => 5,
         };
         WANTED.store(code, Ordering::Relaxed);
     }
@@ -973,11 +991,13 @@ mod tests {
         assert!(
             CHOICE
                 .set(Choice {
-                    styles: vec![Style::KeyCaps, Style::PlayStation, Style::Switch],
+                    styles: vec![Style::KeyCaps, Style::PlayStation, Style::Switch, Style::MenuKeys, Style::AircraftKeys],
                     pick: Box::new(|| match WANTED.load(Ordering::Relaxed) {
                         1 => Some(Style::KeyCaps),
                         2 => Some(Style::PlayStation),
                         3 => Some(Style::Switch),
+                        4 => Some(Style::MenuKeys),
+                        5 => Some(Style::AircraftKeys),
                         _ => None,
                     }),
                 })
@@ -1044,6 +1064,10 @@ mod tests {
         let class = [ICON_CLASS, number.to_string().as_bytes()].concat();
         let live = icon_class(LIVE_PLATFORM, number);
         assert_eq!(redirected(&class).map(<[u8]>::to_vec), Some(live));
+        want(Some(Style::MenuKeys));
+        assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::MENU_LOOK]));
+        want(Some(Style::AircraftKeys));
+        assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::AIRCRAFT_LOOK]));
         want(Some(Style::Switch));
         assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::SWITCH_LOOK]));
         want(Some(Style::PlayStation));

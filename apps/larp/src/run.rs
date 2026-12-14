@@ -234,7 +234,7 @@ pub fn run(
                     let label = match style {
                         Style::PlayStation => "PlayStation symbols",
                         Style::Switch => "Switch Pro labels",
-                        Style::KeyCaps => "Keyboard key caps",
+                        Style::KeyCaps | Style::MenuKeys | Style::AircraftKeys => "Keyboard key caps",
                     };
                     let pick: larp_game::prompts::hook::Pick = Box::new(move || Some(style));
                     // SAFETY: image is mapped and no title threads run yet.
