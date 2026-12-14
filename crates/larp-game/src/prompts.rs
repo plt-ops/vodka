@@ -190,9 +190,9 @@ fn key_label(virtual_key: u8) -> Option<&'static str> {
         0x04 => "MMB",
         0x05 => "M4",
         0x06 => "M5",
-        VK_BACK => "\u{232B}",
+        VK_BACK => "Bksp",
         VK_TAB => "Tab",
-        VK_RETURN => "\u{21B5}",
+        VK_RETURN => "Enter",
         0x10 | 0xA0 | 0xA1 => "Shift",
         0x11 | 0xA2 | 0xA3 => "Ctrl",
         0x12 | 0xA4 | 0xA5 => "Alt",
@@ -1244,7 +1244,7 @@ mod tests {
         DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, icon_movie, known_icons, mask, parts, picture,
         place, tag,
     };
-    use super::{Glyph, ICONS, Refusal, controls, icon_number, input_labels, key_caps, key_label, label};
+    use super::{Glyph, ICONS, Refusal, icon_number, input_labels, key_caps, key_label, label};
 
     #[test]
     fn gameplay_caps_follow_confirmed_bindings_and_leave_other_icons_alone() {
@@ -1609,28 +1609,23 @@ mod tests {
     }
 
     #[test]
-    fn the_enter_key_labels_the_a_button_and_backspace_the_b_button() {
-        let only = |wanted: char| {
-            move |character: char| {
-                if character == wanted {
-                    square(character)
-                } else {
-                    None
-                }
-            }
-        };
-
-        let enter = key_caps(&icon_movie(&known_icons()), &only('\u{21B5}')).unwrap();
-        let backspace = key_caps(&icon_movie(&known_icons()), &only('\u{232B}')).unwrap();
-
-        redrawn_only(&enter, |id| id / 100 == 30);
-        redrawn_only(&backspace, |id| id / 100 == 31);
-        assert_eq!(key_label(VK_RETURN), Some("\u{21B5}"));
-        assert_eq!(key_label(VK_BACK), Some("\u{232B}"));
-        assert_eq!(controls(30), Some(&[PadControl::A][..]));
-        assert_eq!(controls(31), Some(&[PadControl::B][..]));
+    fn enter_and_backspace_are_readable_names_not_letter_keys() {
+        let movie = icon_movie(&known_icons());
+        for (control, vk, name, icon) in [
+            (PadControl::A, VK_RETURN, "Enter", 30),
+            (PadControl::B, VK_BACK, "Bksp", 31),
+        ] {
+            assert_eq!(key_label(vk), Some(name));
+            let redrawn = super::draw_key_caps(&movie, &square, &|controls| {
+                (controls == [control]).then(|| vec![key_label(vk).unwrap()])
+            }).unwrap();
+            redrawn_only(&redrawn, |id| id / 100 == icon);
+        }
+        assert_eq!(key_label(b'R'), Some("R"));
+        assert_ne!(key_label(VK_RETURN), key_label(b'R'));
+        assert_eq!(key_label(0x2E), Some("Del"));
+        assert_ne!(key_label(VK_BACK), key_label(0x2E));
     }
-
     #[test]
     fn each_character_is_asked_for_once() {
         let asked = Cell::new(0);
@@ -1641,8 +1636,8 @@ mod tests {
 
         key_caps(&icon_movie(&known_icons()), &counting).unwrap();
 
-        // Arrows 4, letters 16, "Esc" and "Tab" 5 more, Enter and Backspace 2.
-        assert_eq!(asked.get(), 27);
+        // Arrows, default letter keys and named Esc/Tab/Enter/Bksp keys.
+        assert_eq!(asked.get(), 32);
     }
 
     #[test]
@@ -1686,7 +1681,7 @@ mod tests {
         // Unbound non-stick control still keeps its gamepad picture.
         assert_eq!(labels_for(Some(&bound), &[PadControl::View]), None);
         // Without bindings, the stand-in pad's keys.
-        assert_eq!(labels_for(None, &[PadControl::A]), Some(vec!["\u{21B5}"]));
+        assert_eq!(labels_for(None, &[PadControl::A]), Some(vec!["Enter"]));
     }
 
     fn line(x: i32, y: i32) -> Edge {
@@ -1771,13 +1766,19 @@ mod tests {
         use super::{KeyCapLayout, LITERAL_A_SLOT, Style, cap_number, cap_probe, draw_key_caps, labels_for};
         use larp_formats::gfx::Movie;
 
+        // Distinct character advances distinguish same-length named keys in this fixture.
+        let test_font = |character: char| {
+            let mut glyph = square(character)?;
+            glyph.advance_ems += f64::from(u32::from(character) % 7) * 0.05;
+            Some(glyph)
+        };
         let own = super::playstation::tests::title_like();
         let normal = [
             (PadControl::A, vec![0x10, VK_RETURN]),
             (PadControl::X, vec![0x20, b'X']),
             (PadControl::Y, vec![b'F']),
         ];
-        let keys = draw_key_caps(&own, &square, &|c| labels_for(Some(&normal), c)).unwrap();
+        let keys = draw_key_caps(&own, &test_font, &|c| labels_for(Some(&normal), c)).unwrap();
         let looks: [(Option<Style>, &[u8]); 2] = [(None, &own), (Some(Style::KeyCaps), &keys)];
         let bindings = [
             (PadControl::A, vec![0x20]),
@@ -1788,7 +1789,7 @@ mod tests {
             let driving = draw_key_caps(&own, glyph, &|c| labels_for(Some(&bindings), c)).unwrap();
             super::with_alternates(&keys, &looks, Some(&driving)).unwrap().0
         };
-        let combined = draw(&square);
+        let combined = draw(&test_font);
         let movie = Movie::parse(&combined).unwrap();
         let classes = movie.classes().unwrap();
         let sprites = movie.sprites().unwrap();
@@ -1830,11 +1831,12 @@ mod tests {
         let collision = KeyCapLayout::driving_with_literals(|_| Some(6), &[6]);
         assert_eq!(selected(collision, 30), selected(normal, 30));
         assert_eq!(selected(moved, 33), selected(normal, 33));
+        assert_ne!(literal, selected(normal, 30).0);
         assert_ne!(enter, selected(normal, 30).1);
         assert_ne!(enter, selected(moved, 32).1);
-        // The one square Enter glyph fills the row height. Shift and Space are wider.
-        assert_eq!(enter.high.y - enter.low.y, super::TALLEST_ROW_TWIPS as i32);
-        let missing = draw(&|ch| if ch == '\u{21B5}' { None } else { square(ch) });
+        // Named keys fit the existing cap without changing its geometry.
+        assert!(enter.high.y > enter.low.y && enter.high.y - enter.low.y <= super::TALLEST_ROW_TWIPS as i32);
+        let missing = draw(&|ch| if ch == 'n' { None } else { test_font(ch) });
         let missing = Movie::parse(&missing).unwrap();
         assert!(!missing.classes().unwrap().iter().any(|(_, name)| *name == literal.as_slice()));
     }
