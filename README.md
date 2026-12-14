@@ -32,6 +32,8 @@ New installations follow the Windows display language. Choose **Settings → Gam
 
 With multiple controllers connected, Auto checks for duplicate input from remapping software. This can delay PlayStation buttons and triggers by about 16 ms. Two simultaneous button presses on different controllers can look like a duplicate.
 
+**Native keyboard/mouse (TrueKeys):** Select **Settings → General → Keyboard and mouse backend → TrueKeys**, then start a new game session. The release includes its icon library and default controls. Your editable controls are created at `truekeys/truekeys.ini` only when missing; updates preserve that file. For controller sessions, select **Vodka** before launching. See [native input notes](docs/truekeys-native.md).
+
 If a PlayStation controller does not respond, install **SDL3** under **Runtimes** and choose **SDL** under **Settings → Controls → DualSense Controller → PlayStation input**. Restart the game. **Native** gives the controller priority and pauses other controllers while it reports input. **Auto** respects your existing environment overrides. Switching input modes keeps your saved trigger and vibration preferences.
 
 If the mouse pointer stays visible while you use a controller, try setting `LARP_HIDE_PAD_CURSOR=1`. You can also edit `bindings.ini` during play. The game reloads saved changes automatically.

@@ -8,6 +8,8 @@ the script checks that both executables carry that ID, so an executable left ove
 earlier build or another target folder can never be packaged (v0.4.14 shipped a stale
 vodka.exe that way). It also refuses a checkout with uncommitted changes and versions that
 disagree between the launcher manifests and CHANGELOG.md.
+.PARAMETER Python
+Python executable with Pillow installed, used to generate TrueKeys icons. Defaults to PYTHON, target/tools/python, then Python on PATH.
 .PARAMETER TargetDir
 Cargo output directory. Defaults to CARGO_TARGET_DIR, then the checkout's target directory.
 The launcher is built into <TargetDir>\launcher.
@@ -34,6 +36,7 @@ Packages a checkout with uncommitted changes, including untracked files (test bu
 [CmdletBinding()]
 param(
     [string]$TargetDir = $env:CARGO_TARGET_DIR,
+    [string]$Python = $env:PYTHON,
     [switch]$SkipBuild,
     [switch]$SkipInstaller,
     [switch]$WithLinux,
@@ -210,9 +213,9 @@ if ($WithLinux) {
     if ((Get-FileHash -LiteralPath $LinuxLauncher -Algorithm SHA256).Hash -ne $LinuxLauncherSha256) {
         throw 'Linux launcher SHA-256 mismatch.'
     }
-    $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $python) { throw 'Packaging with -WithLinux requires Python 3.10+ on PATH.' }
-    & $python.Source -B -c 'import sys; sys.exit(sys.version_info < (3, 10))'
+    $linuxPython = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $linuxPython) { throw 'Packaging with -WithLinux requires Python 3.10+ on PATH.' }
+    & $linuxPython.Source -B -c 'import sys; sys.exit(sys.version_info < (3, 10))'
     if ($LASTEXITCODE -ne 0) { throw 'Packaging with -WithLinux requires Python 3.10+ on PATH.' }
     $linuxPackager = Join-Path $repo 'linux\package.py'
     if (-not (Test-Path -LiteralPath $linuxPackager -PathType Leaf)) {
@@ -239,6 +242,13 @@ if ($SkipBuild) {
     if (-not $BuildId) {
         $buildId = $commit.Substring(0, 12) + '-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss')
     }
+    if (-not $Python) {
+        $isolated = Join-Path $repo 'target\tools\python\python.exe'
+        $Python = if (Test-Path -LiteralPath $isolated) { $isolated } else { 'python' }
+    }
+    & $Python -c 'from PIL import Image; print("TrueKeys asset compiler ready")'
+    if ($LASTEXITCODE -ne 0) { throw 'TrueKeys packaging requires Python with Pillow. Pass -Python <python.exe> and install Pillow 11.3.0.' }
+    Invoke-Build $repo @{} { & $Python (Join-Path $repo 'vendor\truekeys\tools\build_icon_library.py') --out (Join-Path $repo 'target\truekeys-assets') }
     $dxc = Find-Dxc
     & $dxc -help | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "DXC failed to start at '$dxc'." }
@@ -249,6 +259,8 @@ if ($SkipBuild) {
         'pnpm'
     } elseif (Get-Command corepack -ErrorAction SilentlyContinue) {
         'corepack', 'pnpm'
+    } elseif (Get-Command npx -ErrorAction SilentlyContinue) {
+        'npx', '--yes', 'pnpm@10.24.0'
     } else {
         throw "pnpm not found on PATH, and corepack is unavailable. Install pnpm or run 'corepack enable' before building a release."
     })
@@ -356,6 +368,15 @@ foreach ($source in $sources) {
     }
 }
 
+# Validate native UI assets even with -SkipBuild.
+$truekeysIcons = Join-Path $repo 'target\truekeys-assets\input_icons_truekeys.gfx'
+if (-not (Test-Path -LiteralPath $truekeysIcons -PathType Leaf)) { throw 'Missing TrueKeys icon library. Run the build without -SkipBuild.' }
+$iconBytes = [IO.File]::ReadAllBytes($truekeysIcons)
+if ($iconBytes.Length -lt 32 -or [Text.Encoding]::ASCII.GetString($iconBytes, 0, 3) -notin 'GFX', 'CFX', 'FWS') { throw 'Invalid TrueKeys icon library.' }
+$iconInputs = @(Get-ChildItem -LiteralPath (Join-Path $repo 'vendor\truekeys\assets') -Recurse -File)
+$iconInputs += Get-Item -LiteralPath (Join-Path $repo 'vendor\truekeys\tools\build_icon_library.py')
+if ($iconInputs | Where-Object LastWriteTimeUtc -GT (Get-Item -LiteralPath $truekeysIcons).LastWriteTimeUtc) { throw 'Stale TrueKeys icon library. Rebuild before packaging.' }
+
 $package = 'vodka-win64'
 $zipName = "$package.zip"
 $setupName = 'VODKA-Setup.exe'
@@ -368,12 +389,22 @@ $backup = Join-Path $stage 'previous'
 
 $rootFiles = @('vodka.exe', 'vodka-launcher.exe', 'LICENSE', 'README.md', 'CHANGELOG.md')
 $subfolders = @{
+    'truekeys' = '^(input_icons_truekeys\.gfx|truekeys-defaults\.ini|LICENSE|THIRD-PARTY\.md|VODKA\.md)$'
+    'sources' = '^vodka-source\.zip$'
+    'docs' = '^truekeys-native\.md$'
     'linux' = '^((setup|run|common)\.sh|README\.md)$'
     'scripts' = '^get-runtimes\.ps1$'
-    'licenses' = '^(D3D12MA-(LICENSE|NOTICES)|VI-Ultrawide-CREDITS)\.txt$'
+    'licenses' = '^(D3D12MA-(LICENSE|NOTICES)|VI-Ultrawide-CREDITS|TrueKeys-Kenney)\.txt$'
     'shader-replace' = '^[0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.(dxil|views|interface|cbvs|srvs|tsrvs|tuavs)$'
 }
 $copies = [ordered]@{
+    'docs/truekeys-native.md' = 'docs\truekeys-native.md'
+    'truekeys/input_icons_truekeys.gfx' = 'target\truekeys-assets\input_icons_truekeys.gfx'
+    'truekeys/truekeys-defaults.ini' = 'vendor\truekeys\config\truekeys.ini'
+    'truekeys/LICENSE' = 'vendor\truekeys\LICENSE'
+    'truekeys/THIRD-PARTY.md' = 'vendor\truekeys\THIRD-PARTY.md'
+    'truekeys/VODKA.md' = 'vendor\truekeys\VODKA.md'
+    'licenses/TrueKeys-Kenney.txt' = 'vendor\truekeys\assets\kenney\License.txt'
     'linux/run.sh' = 'linux\run.sh'
     'linux/setup.sh' = 'linux\setup.sh'
     'linux/common.sh' = 'linux\common.sh'
@@ -440,8 +471,20 @@ try {
 
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    # Include the tracked corresponding source, including pinned TrueKeys code.
+    $sourceNames = @(& git -c core.quotePath=false -C $repo ls-files)
+    if ($LASTEXITCODE -ne 0 -or -not $sourceNames.Count) { throw 'Could not enumerate corresponding source.' }
+    $sourceZip = Join-Path $payload 'sources\vodka-source.zip'
+    $sourceArchive = [IO.Compression.ZipFile]::Open($sourceZip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in $sourceNames) {
+            $sourcePath = [IO.Path]::GetFullPath((Join-Path $repo $name))
+            if (-not $sourcePath.StartsWith($repo + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "Invalid source path: $name" }
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($sourceArchive, $sourcePath, $name, [IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally { $sourceArchive.Dispose() }
     $zip = Join-Path $stage $zipName
-    $entryNames = @('vodka.exe', 'vodka-launcher.exe') + @($copies.Keys) +
+    $entryNames = @('vodka.exe', 'vodka-launcher.exe', 'sources/vodka-source.zip') + @($copies.Keys) +
         @($shaderFiles.Keys | ForEach-Object { "shader-replace/$_" })
     $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -505,7 +548,7 @@ try {
     if ($WithLinux) {
         $linuxArchive = Join-Path $stage $linuxName
         Invoke-Build $repo @{} {
-            & $python.Source -B $linuxPackager $payload $linuxArchive --native $LinuxLauncher --sha256 $LinuxLauncherSha256 --commit $commit --version $version --build-id $buildId
+            & $linuxPython.Source -B $linuxPackager $payload $linuxArchive --native $LinuxLauncher --sha256 $LinuxLauncherSha256 --commit $commit --version $version --build-id $buildId
         }
         if (-not (Test-Path -LiteralPath $linuxArchive -PathType Leaf) -or (Get-Item -LiteralPath $linuxArchive).Length -eq 0) {
             throw "Linux archive '$linuxArchive' is missing or empty."

@@ -40,11 +40,53 @@ pub fn validate(bytes: &[u8], exe: &Path) -> Result<()> {
     );
     let dir = directory()?;
     ensure!(
-        dir.join("truekeys.ini").is_file() && dir.join("input_icons_truekeys.gfx").is_file(),
+        dir.join("input_icons_truekeys.gfx").is_file(),
         "Missing TrueKeys configuration or icon library in {}",
         dir.display()
     );
+    seed_config(&dir)?;
     Ok(())
+}
+
+fn seed_config(dir: &Path) -> Result<()> {
+    use std::io::Write;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join("truekeys.ini"))
+    {
+        Ok(mut file) => file
+            .write_all(include_bytes!(
+                "../../../vendor/truekeys/config/truekeys.ini"
+            ))
+            .context("Writing initial TrueKeys controls")?,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error).context("Creating TrueKeys controls"),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn default_controls_are_created_once_and_never_overwrite_custom_controls() {
+        let dir = std::env::temp_dir().join(format!("vodka-truekeys-seed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("truekeys.ini");
+        super::seed_config(&dir).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            include_bytes!("../../../vendor/truekeys/config/truekeys.ini")
+        );
+        std::fs::write(&path, "my custom controls").unwrap();
+        super::seed_config(&dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "my custom controls"
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 }
 /// # Safety
 /// The supported image is mapped and bound; no title thread runs yet.

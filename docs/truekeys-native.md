@@ -1,4 +1,4 @@
-# Native TrueKeys test build
+# Native TrueKeys input
 
 Source: FiveNine/truekeys v0.4.4, ac22e39841aaa91f35fc12a8f1fe5dbaf65bc153. Vendored under vendor/truekeys with its licenses and local integration notes. No stand-in DLL and no changes to the user's game files.
 
@@ -23,3 +23,9 @@ Use the test folder's Play-Desktop-TrueKeys.cmd or Play-TV-Controllers.cmd. The 
 Check keyboard movement, camera/raw mouse, map clicks at 5120x2160, menus, Focus (tap and hold), driving, flying and pause/focus changes. In controller mode check Switch face buttons, analog sticks, triggers, flight, HUD and profile save locations. A native preflight run without --execute checks startup icon hook installation but does not verify live controls. Report truekeys logs from the test folder and its preflight logs.
 
 Automated checks include input-backend selection, unchanged host bindings, legacy input regressions, launcher child environment and native binding UI, and TrueKeys controls/runtime units. TrueKeys' Wayland display-probe unit needs its Linux host API; it fails on an uninitialized Windows test host and is excluded from the Windows run. Actual gameplay remains unverified until a person tests the build.
+
+## Shareable release
+
+Run scripts/build-release.ps1 -SkipInstaller from the source checkout. Python with Pillow 11.3.0 is required for the open icon assets; use -Python <python.exe> if needed. The script also accepts npx when pnpm is not installed. The resulting dist/vodka-win64.zip includes the engine, launcher, shader pack, TrueKeys icons, default configuration, credits, and sources/vodka-source.zip with corresponding tracked source. dist/SHA256SUMS.txt contains its checksum. It contains no personal saves, launcher configuration, TV profiles, or game files.
+
+Friends extract the entire ZIP into a new runtime folder, select their own game folder in the launcher and choose the input backend before launching. TrueKeys defaults are supplied as truekeys/truekeys-defaults.ini; the runtime creates a missing truekeys.ini from its embedded defaults and never overwrites an existing controls file. Do not distribute the isolated test runtime: it contains copied saves.

@@ -42,10 +42,15 @@ function Assert-PackageFailure([string]$Pattern) {
 try {
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $packager))
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\build-release.ps1') -Destination $packager
-    foreach ($file in @('LICENSE', 'README.md', 'scripts/get-runtimes.ps1', 'crates/larp-ultrawide/CREDITS.txt',
+    foreach ($file in @('LICENSE', 'README.md', 'docs/truekeys-native.md', 'scripts/get-runtimes.ps1', 'crates/larp-ultrawide/CREDITS.txt',
         'crates/larp-gpu/d3d12ma/LICENSE.txt', 'crates/larp-gpu/d3d12ma/NOTICES.txt')) {
         Set-FixtureFile $file 'fixture'
     }
+    foreach ($file in @('vendor/truekeys/LICENSE','vendor/truekeys/THIRD-PARTY.md','vendor/truekeys/VODKA.md',
+        'vendor/truekeys/config/truekeys.ini','vendor/truekeys/assets/kenney/License.txt','vendor/truekeys/tools/build_icon_library.py')) {
+        Set-FixtureFile $file 'fixture'
+    }
+    Set-FixtureFile 'target/truekeys-assets/input_icons_truekeys.gfx' ('GFX' + ('0' * 64))
     $package = 'name = "larp-launcher"' + "`n" + 'version = "1.2.3"'
     $lock = 'launcher/src-tauri/Cargo.lock'
     Set-FixtureFile 'launcher/src-tauri/Cargo.toml' "[package]`n$package"
@@ -92,6 +97,9 @@ try {
     $linuxBuild = @{ LinuxLauncher = $native; LinuxLauncherSha256 = (Get-FileHash -LiteralPath $native).Hash }
     & git.exe init --quiet $fixture
     if ($LASTEXITCODE) { throw 'Fixture git init failed.' }
+    & git.exe -C $fixture add -f README.md
+    & git.exe -C $fixture -c user.name=Fixture -c user.email=fixture@example.invalid commit --quiet -m fixture
+    if ($LASTEXITCODE) { throw 'Fixture source commit failed.' }
     # Ignore only the baseline files and outputs. New inputs must remain visible.
     $baseline = Get-ChildItem -LiteralPath $fixture -Recurse -File |
         ForEach-Object { $_.FullName.Substring($fixture.Length).Replace('\', '/') }
@@ -155,6 +163,10 @@ try {
     if ($sums -ne "$((Get-FileHash -LiteralPath $zip).Hash)  vodka-win64.zip") { throw 'Incorrect sums.' }
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
+        $nativeFiles = @('truekeys/input_icons_truekeys.gfx','truekeys/truekeys-defaults.ini','truekeys/LICENSE','truekeys/THIRD-PARTY.md','truekeys/VODKA.md')
+        if (Compare-Object $nativeFiles @($archive.Entries.FullName -like 'truekeys/*')) { throw 'Incomplete TrueKeys package.' }
+        if (-not $archive.GetEntry('sources/vodka-source.zip') -or -not $archive.GetEntry('licenses/TrueKeys-Kenney.txt')) { throw 'Missing source or TrueKeys asset credit.' }
+        if (@($archive.Entries.FullName | Where-Object { $_ -match '^(data/|cache/|SteamTV/|launcher-config\.json$|bindings\.ini$|truekeys/truekeys\.ini$)' }).Count) { throw 'Private configuration or saves entered the package.' }
         $scripts = @($archive.Entries.FullName -like 'linux/*')
         if (Compare-Object $linux $scripts) { throw "Unexpected Linux files: $scripts" }
         $shaders = @($archive.Entries.FullName -like 'shader-replace/*')
@@ -167,6 +179,19 @@ try {
             if ($reader.ReadToEnd() -ne ('2' * 32)) { throw 'Wrong Blackwell shader in ZIP.' }
         } finally { $reader.Dispose() }
     } finally { $archive.Dispose() }
+
+    $nativeIcon = Join-Path $fixture 'target/truekeys-assets/input_icons_truekeys.gfx'
+    Remove-Item -LiteralPath $nativeIcon
+    Assert-PackageFailure 'Missing TrueKeys icon library'
+    Set-FixtureFile 'target/truekeys-assets/input_icons_truekeys.gfx' 'corrupt'
+    Assert-PackageFailure 'Invalid TrueKeys icon library'
+    Set-FixtureFile 'target/truekeys-assets/input_icons_truekeys.gfx' ('GFX' + ('0' * 64))
+    [IO.File]::SetLastWriteTimeUtc($nativeIcon, [DateTime]::UtcNow.AddDays(-1))
+    Assert-PackageFailure 'Stale TrueKeys icon library'
+    Set-FixtureFile 'target/truekeys-assets/input_icons_truekeys.gfx' ('GFX' + ('0' * 64))
+    Set-FixtureFile 'dist/vodka-win64/truekeys/truekeys.ini' 'personal controls'
+    Assert-PackageFailure 'Move .*truekeys.ini'
+    Remove-Item -LiteralPath (Join-Path $fixture 'dist/vodka-win64/truekeys/truekeys.ini')
 
     # An old archive on disk must not join a Windows-only mirror upload.
     $linuxName = 'vodka-linux-x86_64.tar.gz'
