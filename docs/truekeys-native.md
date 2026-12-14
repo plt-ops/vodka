@@ -29,3 +29,9 @@ Automated checks include input-backend selection, unchanged host bindings, legac
 Run scripts/build-release.ps1 -SkipInstaller from the source checkout. Python with Pillow 11.3.0 is required for the open icon assets; use -Python <python.exe> if needed. The script also accepts npx when pnpm is not installed. The resulting dist/vodka-win64.zip includes the engine, launcher, shader pack, TrueKeys icons, default configuration, credits, and sources/vodka-source.zip with corresponding tracked source. dist/SHA256SUMS.txt contains its checksum. It contains no personal saves, launcher configuration, TV profiles, or game files.
 
 Friends extract the entire ZIP into a new runtime folder, select their own game folder in the launcher and choose the input backend before launching. TrueKeys defaults are supplied as truekeys/truekeys-defaults.ini; the runtime creates a missing truekeys.ini from its embedded defaults and never overwrites an existing controls file. Do not distribute the isolated test runtime: it contains copied saves.
+
+## Source-build shader integrity
+
+The full scripts/build-release.ps1 build pins the launcher to the compiled shader pack produced by the engine build, including metadata and the guarded NVIDIA variant. Packaging refuses a launcher whose embedded fingerprint does not match the pack, even with -SkipBuild. Missing or modified bundled shaders still fail the integrity check.
+
+A standalone launcher build keeps the official release fingerprint by default. To rebuild only the launcher for an existing source-built pack, explicitly set the build-only VODKA_BUNDLED_SHADER_DIR to the absolute path of that pack before cargo build. Cargo tracks every expected member and refuses an incomplete pack; it does not learn a new fingerprint from installed files at runtime. Use the generated target/shader-replace directory, not a damaged installation, as the build input.

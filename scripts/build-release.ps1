@@ -64,6 +64,27 @@ function Set-ProcessEnvironmentVariable([string]$Name, $Value) {
     }
 }
 
+# Same manifest digest as the launcher: sorted name, NUL, binary SHA-256 of each file.
+function Get-ShaderPackFingerprint($Files) {
+    $manifest = [IO.MemoryStream]::new()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $names = [string[]]@($Files.Keys)
+        [Array]::Sort($names, [StringComparer]::Ordinal)
+        foreach ($name in $names) {
+            $nameBytes = [Text.Encoding]::UTF8.GetBytes($name)
+            $manifest.Write($nameBytes, 0, $nameBytes.Length)
+            $manifest.WriteByte(0)
+            $digest = $sha.ComputeHash([IO.File]::ReadAllBytes($Files[$name].FullName))
+            $manifest.Write($digest, 0, $digest.Length)
+        }
+        ([BitConverter]::ToString($sha.ComputeHash($manifest.ToArray()))).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+        $manifest.Dispose()
+    }
+}
+
 function Find-Dxc {
     if ($env:DXC) {
         $command = Get-Command -Name $env:DXC -CommandType Application -ErrorAction SilentlyContinue |
@@ -296,6 +317,7 @@ if ($SkipBuild) {
         RUSTFLAGS = $null
         CARGO_ENCODED_RUSTFLAGS = $null
         CARGO_TARGET_DIR = $launcherTargetDir
+        VODKA_BUNDLED_SHADER_DIR = Join-Path $repo 'target\shader-replace'
         VODKA_BUILD_ID = $buildId
     } { cargo build --release --locked }
 }
@@ -366,6 +388,13 @@ foreach ($source in $sources) {
         }
         $shaderFiles[$odName] = $od
     }
+}
+
+# -SkipBuild must not pair fresh shaders with a launcher pinned to an older pack.
+$shaderPackFingerprint = Get-ShaderPackFingerprint $shaderFiles
+$launcherBytes = [IO.File]::ReadAllBytes($launcherExe)
+if (-not [Text.Encoding]::ASCII.GetString($launcherBytes).Contains($shaderPackFingerprint)) {
+    throw 'Launcher shader fingerprint differs from the packaged shaders. Run build-release.ps1 without -SkipBuild.'
 }
 
 # Validate native UI assets even with -SkipBuild.

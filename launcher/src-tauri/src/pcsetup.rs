@@ -26,31 +26,17 @@ pub(crate) use shaders::{
 pub(crate) use sources::{SaveSource, find_saves};
 include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
 
-pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
+// Shared with build.rs; expected() and the official fallback are build-time helpers.
+#[allow(dead_code)]
+#[path = "../build_support/shader_pack.rs"]
+mod shader_pack;
+pub(crate) use shader_pack::SHADOW_OD;
 
-// The published v0.7.2 pack is unchanged in v0.7.3. Pin one digest over
-// the sorted release manifest (name, NUL, binary SHA-256), including the
-// guarded variant. Regenerate with bundled_shader_fingerprint when shipping
-// changed replacements. Launcher-only builds never read Cargo's DXC outputs.
-const SHADER_PACK_SHA256: &str = "0fa6e8f72eff21e413135767c7817a0e5c7a4218c5299b8c17e45dd4eca0fbd5";
+// Pinned at compile time: an explicit source-release pack or the official release default.
+const SHADER_PACK_SHA256: &str = env!("VODKA_SHADER_PACK_SHA256");
 
 fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-
-    let mut pack = Sha256::new();
-    for &name in names {
-        let mut file = fs::File::open(dir.join(name)).with_context(|| format!("Missing {name}"))?;
-        let len = file.metadata()?.len();
-        anyhow::ensure!((1..=16 * 1024 * 1024).contains(&len), "Invalid size for {name}");
-        let mut digest = Sha256::new();
-        let read = std::io::copy(&mut file.by_ref().take(len + 1), &mut digest)?;
-        anyhow::ensure!(read == len, "Incomplete read of {name}");
-        pack.update(name.as_bytes());
-        pack.update([0]);
-        pack.update(digest.finalize());
-    }
-    Ok(format!("{:x}", pack.finalize()))
+    shader_pack::fingerprint(dir, names).map_err(anyhow::Error::msg)
 }
 
 fn bundled_fingerprint(dir: &Path) -> Result<String> {

@@ -2,6 +2,9 @@ use std::{env, fs, path::PathBuf};
 
 include!("../../crates/larp-gpu/src/retired_shaders.rs");
 
+#[path = "build_support/shader_pack.rs"]
+mod shader_pack;
+
 fn emit_shipped_shaders() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let shaders_dir = manifest_dir.join("../../shaders/replace");
@@ -45,6 +48,26 @@ fn emit_shipped_shaders() {
     }
     code.push_str("];\n");
     fs::write(out_dir.join("shipped_shaders.rs"), code).unwrap();
+
+    // Full source releases explicitly pair the launcher with the engine's compiled pack.
+    // A launcher-only build keeps the official pin; never silently trust stale target files.
+    println!("cargo:rerun-if-env-changed=VODKA_BUNDLED_SHADER_DIR");
+    let pack_dir = env::var_os("VODKA_BUNDLED_SHADER_DIR").map(PathBuf::from);
+    let mut release: Vec<&str> = names.iter().filter_map(|name| {
+        let (stem, _) = name.rsplit_once('.')?;
+        (!RETIRED.contains(&stem)).then_some(name.as_str())
+    }).collect();
+    release.push(shader_pack::SHADOW_OD);
+    release.sort_unstable();
+    if let Some(dir) = &pack_dir {
+        for name in &release {
+            println!("cargo:rerun-if-changed={}", dir.join(name).display());
+        }
+    }
+    let fingerprint = shader_pack::expected(pack_dir.as_deref(), &release)
+        .expect("Cannot fingerprint the source release shader pack");
+    println!("cargo:rustc-env=VODKA_SHADER_PACK_SHA256={fingerprint}");
+
 }
 
 fn main() {
