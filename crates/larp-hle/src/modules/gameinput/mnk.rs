@@ -615,7 +615,6 @@ struct FlightControls {
     gear: u8,
     consumed: Vec<u8>,
     fire_fallback: u8,
-    caps: larp_game::prompts::KeyCapLayout,
 }
 
 impl FlightControls {
@@ -674,16 +673,6 @@ impl FlightControls {
             && !b.buttons.iter().any(|&(vk, bit)| vk == 0x20 && bit != X);
         if yaw_stole_rb && space_is_only_x && !yaw.contains(&0x20) {
             flight.fire_fallback = 0x20;
-            // The stock X and RB caps already carry Space and Q. Swap them
-            // only when those exact primary keys trade places in flight.
-            let first = |bit| b.buttons.iter().find(|&&(_, button)| button == bit).map(|&(vk, _)| vk);
-            if first(X) == Some(0x20) && first(RIGHT_SHOULDER) == Some(b.aircraft_yaw_left)
-                && flight.remaining(0x20) != 0 && flight.remaining(b.aircraft_yaw_left) != 0
-            {
-                flight.caps = larp_game::prompts::KeyCapLayout::foot(|source| match source {
-                    7 => 11, 11 => 7, other => other,
-                });
-            }
         }
         flight
     }
@@ -1520,8 +1509,8 @@ pub fn bound_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
     let Some(b) = load_bindings() else {
         return Vec::new();
     };
-    larp_game::prompts::use_driving_keys(driving_keys_of(&b));
-    larp_game::prompts::use_context_keys(menu_keys_of(&b), aircraft_keys_of(&b));
+    larp_game::prompts::use_vehicle_keys(driving_keys_of(&b), aircraft_keys_of(&b));
+    larp_game::prompts::use_menu_keys(menu_keys_of(&b));
     bound_keys_of(&b)
 }
 
@@ -1714,10 +1703,9 @@ fn aircraft_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> 
     keys
 }
 
-fn prompt_context(ui: UiMode, in_world: bool, seat: Seat, quick_nav: bool, radial: bool) -> larp_game::prompts::KeyContext {
+fn prompt_context(ui: UiMode, in_world: bool) -> larp_game::prompts::KeyContext {
     use larp_game::prompts::KeyContext;
     if ui != UiMode::None || !in_world { KeyContext::Menu }
-    else if seat == Seat::AircraftPilot && !quick_nav && !radial { KeyContext::Aircraft }
     else { KeyContext::Gameplay }
 }
 pub(crate) fn bindings_path() -> Option<PathBuf> {
@@ -2653,12 +2641,12 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         gameplay_controls.layout = selected;
         driving_caps(b, seat, gameplay_controls.layout)
     } else if in_world && seat == Seat::AircraftPilot && !quick_nav && !radial_wheel {
-        b.flight.caps
+        larp_game::prompts::KeyCapLayout::aircraft()
     } else {
         larp_game::prompts::KeyCapLayout::default()
     };
     caps.show();
-    prompt_context(ui, in_world, seat, quick_nav, radial_wheel).show();
+    prompt_context(ui, in_world).show();
     if gameplay && !analog {
         gameplay_controls.blocked_triggers = m.triggers.held_over;
     }
@@ -4842,8 +4830,6 @@ mod tests {
         let b = parse(DEFAULT_BINDINGS_INI).unwrap();
         let normal = bound_keys_of(&b);
         let key = |control| normal.iter().find(|(c, _)| *c == control).unwrap().1[0];
-        assert_eq!(b.flight.caps.foot_label(7), Some(11));
-        assert_eq!(b.flight.caps.foot_label(11), Some(7));
         let (yaw, fire) = (key(C::RightShoulder), key(C::X));
         assert_eq!((yaw, fire), (b'Q', 0x20));
         let fly = |vks: &[u8]| flight_pad(&b, vks, Seat::AircraftPilot, UiMode::None);
@@ -4854,10 +4840,6 @@ mod tests {
             }
             assert_eq!(fly(b"W").buttons, 0);
             assert_eq!(fly(&[]), PadState::default());
-        }
-        for text in ["X = J, Space\nRB = Q", "X = Space\nRB = P", "X = Space\nRB = Q\nY = Space"] {
-            let custom = parse(text).unwrap();
-            assert_eq!(custom.flight.caps, larp_game::prompts::KeyCapLayout::default());
         }
     }
 
@@ -4955,17 +4937,12 @@ mod tests {
     }
 
     #[test]
-    fn prompt_context_is_menu_or_pilot_only_and_yields_to_quick_nav() {
+    fn prompt_context_only_overrides_keyboard_labels_in_menus() {
         use larp_game::prompts::KeyContext as K;
-        assert_eq!(prompt_context(UiMode::Menu, true, Seat::AircraftPilot, false, false), K::Menu);
-        assert_eq!(prompt_context(UiMode::Map, true, Seat::AircraftPilot, false, false), K::Menu);
-        assert_eq!(prompt_context(UiMode::None, false, Seat::None, false, false), K::Menu);
-        assert_eq!(prompt_context(UiMode::None, true, Seat::AircraftPilot, false, false), K::Aircraft);
-        assert_eq!(prompt_context(UiMode::None, true, Seat::AircraftPilot, true, false), K::Gameplay);
-        assert_eq!(prompt_context(UiMode::None, true, Seat::AircraftPilot, false, true), K::Gameplay);
-        for seat in [Seat::None, Seat::Passenger, Seat::Driver, Seat::BoatDriver] {
-            assert_eq!(prompt_context(UiMode::None, true, seat, false, false), K::Gameplay);
-        }
+        assert_eq!(prompt_context(UiMode::Menu, true), K::Menu);
+        assert_eq!(prompt_context(UiMode::Map, true), K::Menu);
+        assert_eq!(prompt_context(UiMode::None, false), K::Menu);
+        assert_eq!(prompt_context(UiMode::None, true), K::Gameplay);
     }
     #[test]
     fn selectable_prompt_modes_do_not_include_keyboard_contexts() {

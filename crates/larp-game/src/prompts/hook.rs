@@ -111,7 +111,7 @@ fn prepared_looks(styles: &[Style]) -> Vec<Look> {
     let mut looks = Vec::new();
     for &style in styles {
         match style {
-            Style::KeyCaps => looks.extend([KeyContext::Gameplay, KeyContext::Menu, KeyContext::Aircraft].map(Look::Keyboard)),
+            Style::KeyCaps => looks.extend([KeyContext::Gameplay, KeyContext::Menu].map(Look::Keyboard)),
             controller => looks.push(Look::from(controller)),
         }
     }
@@ -454,7 +454,7 @@ fn redrawn(
                     bytes = redrawn.len(),
                     "prompts: key caps drawn into the icon movie"
                 ),
-                Look::Keyboard(KeyContext::Menu) | Look::Keyboard(KeyContext::Aircraft) => tracing::info!(bytes = redrawn.len(), "prompts: contextual keyboard labels drawn"),
+                Look::Keyboard(KeyContext::Menu) => tracing::info!(bytes = redrawn.len(), "prompts: contextual keyboard labels drawn"),
                 Look::Switch => tracing::info!(bytes = redrawn.len(), "prompts: Switch Pro labels drawn into the icon movie"),
                 Look::PlayStation => tracing::info!(
                     bytes = redrawn.len(),
@@ -485,7 +485,7 @@ fn combined(
     base: Option<Look>,
     base_movie: &'static [u8],
     looks: &[(Option<Look>, &[u8])],
-    driving: &OnceCell<Option<Vec<u8>>>,
+    vehicles: &OnceCell<[Option<Vec<u8>>; 2]>,
     fonts: &OnceCell<Fonts>,
 ) -> &'static [u8] {
     let made_before = |kept: &Kept| {
@@ -503,19 +503,16 @@ fn combined(
             return base_movie;
         }
     }
-    // Prepare the five extra driving caps once, shared by the combined
-    // movies. On a cache hit no font is opened and no movie is redrawn.
-    let driving = driving.get_or_init(|| {
-        let bound = super::DRIVING_KEYS.get()?;
-        if !looks.iter().any(|(style, _)| *style == Some(Look::Keyboard(KeyContext::Gameplay))) {
-            return None;
-        }
-        let glyph = |character| fonts.get_or_init(Fonts::open).glyph(character);
-        super::draw_key_caps(original, &glyph, &|controls| {
-            super::labels_for(Some(bound), controls)
-        }).ok()
+    // Every vehicle bank shares preparation, cache lifetime and live cap selection.
+    let vehicles = vehicles.get_or_init(|| {
+        [super::DRIVING_KEYS.get(), super::AIRCRAFT_KEYS.get()].map(|bound| {
+            let bound = bound?;
+            if !looks.iter().any(|(style, _)| *style == Some(Look::Keyboard(KeyContext::Gameplay))) { return None; }
+            let glyph = |character| fonts.get_or_init(Fonts::open).glyph(character);
+            super::draw_key_caps(original, &glyph, &|controls| super::labels_for(Some(bound), controls)).ok()
+        })
     });
-    let (movie, exported) = match with_alternates(base_movie, looks, driving.as_deref()) {
+    let (movie, exported) = match with_alternates(base_movie, looks, vehicles[0].as_deref(), vehicles[1].as_deref()) {
         Ok(made) => made,
         Err(_) => {
             warn_once(Warning::NoAlternates);
@@ -567,9 +564,9 @@ unsafe fn keep(memory: &InMemory) {
             let own: &'static [u8] = own_movie(original);
             let mut looks: Vec<(Option<Look>, &'static [u8])> = vec![(None, own)];
             looks.extend(redrawn.iter().map(|&(style, movie)| (Some(style), movie)));
-            let driving = OnceCell::new();
+            let vehicles = OnceCell::new();
             for &(base, base_movie) in &looks {
-                served.push((base, combined(original, base, base_movie, &looks, &driving, &fonts)));
+                served.push((base, combined(original, base, base_movie, &looks, &vehicles, &fonts)));
             }
         }
     }
@@ -681,7 +678,7 @@ extern "system" fn movie_address(this: *mut c_void, out: *mut UiString, location
 
 /// Which icon numbers each look ([`look_index`]) is exported under in every
 /// icon movie served, as bits; none until one is made.
-static EXPORTED: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+static EXPORTED: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
 fn look_index(style: Option<Look>) -> usize {
     match style {
@@ -690,7 +687,6 @@ fn look_index(style: Option<Look>) -> usize {
         Some(Look::PlayStation) => 2,
         Some(Look::Switch) => 3,
         Some(Look::Keyboard(KeyContext::Menu)) => 4,
-        Some(Look::Keyboard(KeyContext::Aircraft)) => 5,
     }
 }
 
@@ -698,7 +694,6 @@ fn marker_index(style: Option<Look>) -> usize {
     match style {
         Some(Look::Switch) => super::SWITCH_LOOK,
         Some(Look::Keyboard(KeyContext::Menu)) => super::MENU_LOOK,
-        Some(Look::Keyboard(KeyContext::Aircraft)) => super::AIRCRAFT_LOOK,
         _ => look_index(style),
     }
 }
@@ -725,11 +720,13 @@ fn live_names() -> &'static [Box<[u8]>] {
 /// look picked now.
 fn redirected(name: &[u8]) -> Option<&'static [u8]> {
     if name == LOOK_PROBE {
-        return Some(LOOK_MARKERS[marker_index(super::current_key_look(pick()))]);
+        let look = super::current_key_look(pick());
+        let marker = if look == Some(Look::Keyboard(KeyContext::Gameplay)) && super::KeyCapLayout::current().aircraft { super::AIRCRAFT_LOOK } else { marker_index(look) };
+        return Some(LOOK_MARKERS[marker]);
     }
     if let Some(number) = super::cap_number(name) {
         let marker = match super::current_key_look(pick()) {
-            Some(Look::Keyboard(KeyContext::Gameplay)) => super::KeyCapLayout(super::KEY_CAPS.load(Ordering::Relaxed)).marker(number),
+            Some(Look::Keyboard(KeyContext::Gameplay)) => super::KeyCapLayout::current().marker(number),
             controller => marker_index(controller),
         };
         return Some(LOOK_MARKERS[marker]);
@@ -972,7 +969,7 @@ mod tests {
     fn keyboard_selection_alone_prepares_contextual_pictures() {
         use super::{Style, Look, KeyContext, prepared_looks, choice_code};
         assert_eq!(prepared_looks(&[Style::KeyCaps]), [
-            Look::Keyboard(KeyContext::Gameplay), Look::Keyboard(KeyContext::Menu), Look::Keyboard(KeyContext::Aircraft),
+            Look::Keyboard(KeyContext::Gameplay), Look::Keyboard(KeyContext::Menu),
         ]);
         assert_eq!(prepared_looks(&[Style::PlayStation]), [Look::PlayStation]);
         assert_eq!(prepared_looks(&[Style::Switch]), [Look::Switch]);
@@ -1065,11 +1062,23 @@ mod tests {
         want(Some(Style::KeyCaps));
         KeyContext::Menu.show();
         assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::MENU_LOOK]));
-        KeyContext::Aircraft.show();
-        assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::AIRCRAFT_LOOK]));
-        want(Some(Style::Switch));
-        assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::SWITCH_LOOK]));
         KeyContext::Gameplay.show();
+        super::super::KeyCapLayout::aircraft().show();
+        assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::AIRCRAFT_LOOK]));
+        for source in 0..16 {
+            let probe = [super::super::CAP_PROBE, &[b'A' + source]].concat();
+            assert_eq!(redirected(&probe), Some(LOOK_MARKERS[super::super::AIRCRAFT_LOOK]));
+        }
+        KeyContext::Menu.show();
+        assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::MENU_LOOK]));
+        KeyContext::Gameplay.show();
+        for (style, marker) in [(None, 0), (Some(Style::Switch), super::super::SWITCH_LOOK), (Some(Style::PlayStation), 2)] {
+            want(style);
+            assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[marker]));
+            assert_eq!(redirected(b"larp_look.CapG"), Some(LOOK_MARKERS[marker]));
+        }
+        KeyContext::Gameplay.show();
+        super::super::KeyCapLayout::default().show();
         want(Some(Style::PlayStation));
         assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[2]));
         want(Some(Style::KeyCaps));

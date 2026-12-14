@@ -62,7 +62,6 @@ impl Look {
         match self {
             Self::Keyboard(KeyContext::Gameplay) => key_caps(movie, glyph),
             Self::Keyboard(KeyContext::Menu) => draw_key_caps(movie, glyph, &|controls| labels_for(MENU_KEYS.get().map(Vec::as_slice), controls)),
-            Self::Keyboard(KeyContext::Aircraft) => draw_key_caps(movie, glyph, &|controls| labels_for(AIRCRAFT_KEYS.get().map(Vec::as_slice), controls)),
             Self::PlayStation => playstation::playstation(movie, glyph),
             Self::Switch => playstation::switch(movie, glyph),
         }
@@ -277,6 +276,7 @@ pub fn use_bound_keys(keys: Vec<(PadControl, Vec<u8>)>) -> bool {
 // mapping into the movie's prebuilt labels. Zero selects the usual key cap.
 static DRIVING_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
 static KEY_CAPS: AtomicU64 = AtomicU64::new(0);
+static VEHICLE_CAPS: AtomicU8 = AtomicU8::new(0);
 static MENU_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
 static AIRCRAFT_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
 static KEY_CONTEXT: AtomicU8 = AtomicU8::new(0);
@@ -288,16 +288,14 @@ pub enum KeyContext {
     #[default]
     Gameplay,
     Menu,
-    Aircraft,
 }
 
 impl KeyContext {
     pub fn show(self) { KEY_CONTEXT.store(self as u8, Ordering::Relaxed); }
 }
 
-pub fn use_context_keys(menu: Vec<(PadControl, Vec<u8>)>, aircraft: Vec<(PadControl, Vec<u8>)>) {
+pub fn use_menu_keys(menu: Vec<(PadControl, Vec<u8>)>) {
     let _ = MENU_KEYS.set(menu);
-    let _ = AIRCRAFT_KEYS.set(aircraft);
 }
 
 fn context_look(style: Option<Style>, context: KeyContext) -> Option<Look> {
@@ -310,11 +308,12 @@ fn context_look(style: Option<Style>, context: KeyContext) -> Option<Look> {
 pub(crate) fn current_key_look(style: Option<Style>) -> Option<Look> {
     let context = match KEY_CONTEXT.load(Ordering::Relaxed) {
         1 => KeyContext::Menu,
-        2 => KeyContext::Aircraft,
         _ => KeyContext::Gameplay,
     };
     context_look(style, context)
-}// Title icon numbers in 0x3000..0x300f source order.
+}
+
+// Title icon numbers in 0x3000..0x300f source order.
 const PAD_ICONS: [u32; 16] = [4, 7, 5, 6, 33, 31, 30, 32, 34, 35, 16, 36, 37, 25, 39, 38];
 // The nine classic action sources in native_actions::FOOT. The runtime
 // supplies their actual destinations, not a hard-coded layout permutation.
@@ -332,14 +331,26 @@ const DRIVE_LOOK: usize = FOOT_LOOK + FOOT_SOURCES.len() - 1;
 const LITERAL_LOOK: usize = DRIVE_LOOK + DRIVE_SOURCES.len();
 const _: () = assert!(FOOT_SOURCES[FOOT_SOURCES.len() - 1] == DRIVE_SOURCES[0] && LITERAL_LOOK - 2 <= 15);
 
-pub fn use_driving_keys(keys: Vec<(PadControl, Vec<u8>)>) {
-    let _ = DRIVING_KEYS.set(keys);
+pub fn use_vehicle_keys(driving: Vec<(PadControl, Vec<u8>)>, aircraft: Vec<(PadControl, Vec<u8>)>) {
+    let _ = DRIVING_KEYS.set(driving);
+    let _ = AIRCRAFT_KEYS.set(aircraft);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KeyCapLayout(u64);
+pub struct KeyCapLayout {
+    routes: u64,
+    aircraft: bool,
+}
 
 impl KeyCapLayout {
+    /// Pilot labels use the same prepared vehicle movie and live cap selector.
+    pub fn aircraft() -> Self { Self { routes: 0, aircraft: true } }
+
+    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "read by the Windows prompt hook"))]
+    pub(crate) fn current() -> Self {
+        Self { routes: KEY_CAPS.load(Ordering::Relaxed), aircraft: VEHICLE_CAPS.load(Ordering::Relaxed) != 0 }
+    }
+
     pub fn foot(mut destination: impl FnMut(u8) -> u8) -> Self {
         Self::inverse(FOOT_SOURCES, FOOT_LOOK, |source| Some(destination(source)), &[])
     }
@@ -384,20 +395,22 @@ impl KeyCapLayout {
                 result |= ((LITERAL_LOOK - 2) as u64) << (to * 4);
             }
         }
-        Self(result)
+        Self { routes: result, aircraft: false }
     }
 
     pub fn show(self) {
-        if KEY_CAPS.load(Ordering::Relaxed) != self.0 {
-            KEY_CAPS.store(self.0, Ordering::Relaxed);
+        VEHICLE_CAPS.store(u8::from(self.aircraft), Ordering::Relaxed);
+        if KEY_CAPS.load(Ordering::Relaxed) != self.routes {
+            KEY_CAPS.store(self.routes, Ordering::Relaxed);
         }
     }
 
     fn code(self, source: u8) -> usize {
-        (self.0 >> (source * 4)) as usize & 15
+        (self.routes >> (source * 4)) as usize & 15
     }
 
     fn marker(self, source: u8) -> usize {
+        if self.aircraft { return AIRCRAFT_LOOK; }
         let code = self.code(source);
         if code != 0 {
             return code + 2;
@@ -405,7 +418,7 @@ impl KeyCapLayout {
         // A partial layout can route X to A with no replacement for X
         // (#1147, #1171). Don't also show Space on X when that key now
         // presses A. Keep the title's button picture until a route exists.
-        if self.0 != 0
+        if self.routes != 0
             && let Some(i) = FOOT_SOURCES.iter().position(|&from| from == source)
             && (0..16).any(|to| self.code(to) == FOOT_LOOK + i - 2)
         {
@@ -786,7 +799,6 @@ pub(crate) fn alternate_platform(style: Option<Look>) -> &'static [u8] {
         Some(Look::PlayStation) => b"platform_ps5x",
         Some(Look::Switch) => b"platform_swpx",
         Some(Look::Keyboard(KeyContext::Menu)) => b"platform_menu",
-        Some(Look::Keyboard(KeyContext::Aircraft)) => b"platform_flyt",
     }
 }
 
@@ -814,6 +826,7 @@ pub(crate) const LOOK_MARKERS: [&[u8]; AIRCRAFT_LOOK + 1] = [
 
 const CAP_PROBE: &[u8] = b"larp_look.Cap";
 const DRIVE_PLATFORM: &[u8] = b"platform_drive";
+const AIRCRAFT_PLATFORM: &[u8] = b"platform_flyt";
 
 // One ASCII suffix per input keeps the lookup on the UI thread constant time.
 fn cap_probe(number: u32) -> Option<Vec<u8>> {
@@ -1046,6 +1059,7 @@ pub(crate) fn with_alternates(
     base: &[u8],
     looks: &[(Option<Look>, &[u8])],
     driving: Option<&[u8]>,
+    aircraft: Option<&[u8]>,
 ) -> Result<(Vec<u8>, Vec<Exported>), Refusal> {
     let movie = Movie::parse(base).ok_or(Refusal::NotIconMovie)?;
     let read: Vec<(Option<Look>, Icons)> = looks
@@ -1078,15 +1092,17 @@ pub(crate) fn with_alternates(
     if copies.is_empty() {
         return Err(Refusal::NothingDrawn);
     }
-    let driving = driving.and_then(|bytes| read_icons(bytes).ok());
-    let mut driving_icons = 0u64;
-    if let Some(icons) = &driving {
+    let vehicles = [driving, aircraft].map(|bytes| bytes.and_then(|bytes| read_icons(bytes).ok()));
+    let mut vehicle_icons = [0u64; 2];
+    for (bank, icons) in vehicles.iter().enumerate() {
+        let Some(icons) = icons else { continue };
+        let driving_icons = &mut vehicle_icons[bank];
         for (sprite, name) in icons.movie.classes().ok_or(Refusal::Unreadable)? {
             let Some(number) = name.strip_prefix(ICON_CLASS).and_then(|_| icon_number(name)) else {
                 continue;
             };
-            if !matches!(number, 16 | 30..=32 | LITERAL_A_ICON | 35..=37)
-                || driving_icons & (1 << number) != 0
+            if number >= u64::BITS || (bank == 0 && !matches!(number, 16 | 30..=32 | LITERAL_A_ICON | 35..=37))
+                || *driving_icons & (1 << number) != 0
             {
                 continue;
             }
@@ -1095,7 +1111,7 @@ pub(crate) fn with_alternates(
             };
             // A missing key or glyph leaves the original Y picture in this
             // slot. Only copy it for A when the cap was actually drawn.
-            if number == LITERAL_A_ICON {
+            if bank == 0 && number == LITERAL_A_ICON {
                 let Some((_, original)) = read.iter().find(|(style, _)| style.is_none()) else {
                     continue;
                 };
@@ -1103,9 +1119,9 @@ pub(crate) fn with_alternates(
                     continue;
                 }
             }
-            let class = icon_class(DRIVE_PLATFORM, number);
+            let class = icon_class(if bank == 0 { DRIVE_PLATFORM } else { AIRCRAFT_PLATFORM }, number);
             copies.push(gfx::SpriteCopy { from: &icons.movie, sprite, class });
-            driving_icons |= 1 << number;
+            *driving_icons |= 1 << number;
         }
     }
     let mut abc = Abc::new();
@@ -1118,7 +1134,7 @@ pub(crate) fn with_alternates(
     let key_icons = exported.iter().find(|look| look.style == Some(Look::Keyboard(KeyContext::Gameplay)))
         .map_or(0, |look| look.numbers);
     let extra_styles: Vec<_> = [
-        (Look::Switch, SWITCH_LOOK), (Look::Keyboard(KeyContext::Menu), MENU_LOOK), (Look::Keyboard(KeyContext::Aircraft), AIRCRAFT_LOOK),
+        (Look::Switch, SWITCH_LOOK), (Look::Keyboard(KeyContext::Menu), MENU_LOOK),
     ].into_iter().filter(|(style, _)| looks.iter().any(|(look, _)| *look == Some(*style))).collect();
     let live: Vec<_> = (0..u64::BITS)
         .filter(|number| any & (1 << number) != 0)
@@ -1135,13 +1151,17 @@ pub(crate) fn with_alternates(
             };
             let mut classes = LOOKS.map(class).to_vec();
             if key_icons & (1 << number) != 0 && PAD_ICONS.contains(&number) {
-                add_gameplay_caps(&mut classes, number, key_icons, driving_icons);
+                add_gameplay_caps(&mut classes, number, key_icons, vehicle_icons[0]);
             }
             for &(style, _) in &extra_styles { classes.push(class(Some(style))); }
+            if aircraft.is_some() {
+                classes.push(if vehicle_icons[1] & (1 << number) != 0 { icon_class(AIRCRAFT_PLATFORM, number) } else { class(Some(Look::Keyboard(KeyContext::Gameplay))) });
+            }
             (number, classes)
         })
         .collect();
-    let extras: Vec<_> = extra_styles.iter().map(|&(_, marker)| marker).collect();
+    let mut extras: Vec<_> = extra_styles.iter().map(|&(_, marker)| marker).collect();
+    if aircraft.is_some() { extras.push(AIRCRAFT_LOOK); }
     live_classes(&mut abc, &live, &extras).ok_or(Refusal::Unreadable)?;
     let abc = abc.do_abc().ok_or(Refusal::Unreadable)?;
     let combined = movie.with_sprite_copies(&copies, &abc).ok_or(Refusal::Unreadable)?;
@@ -1839,7 +1859,7 @@ mod tests {
         ];
         let draw = |glyph: &dyn Fn(char) -> Option<Glyph>| {
             let driving = draw_key_caps(&own, glyph, &|c| labels_for(Some(&bindings), c)).unwrap();
-            super::with_alternates(&keys, &looks, Some(&driving)).unwrap().0
+            super::with_alternates(&keys, &looks, Some(&driving), None).unwrap().0
         };
         let combined = draw(&test_font);
         let movie = Movie::parse(&combined).unwrap();
@@ -1897,11 +1917,11 @@ mod tests {
     fn keyboard_contexts_never_change_controller_styles_or_packed_routes() {
         use super::{Style, Look, context_look, KeyContext};
         for style in [None, Some(Style::Switch), Some(Style::PlayStation)] {
-            for context in [KeyContext::Gameplay, KeyContext::Menu, KeyContext::Aircraft] {
+            for context in [KeyContext::Gameplay, KeyContext::Menu] {
                 assert_eq!(context_look(style, context), style.map(Look::from));
             }
         }
-        for context in [KeyContext::Gameplay, KeyContext::Menu, KeyContext::Aircraft] {
+        for context in [KeyContext::Gameplay, KeyContext::Menu] {
             assert_eq!(context_look(Some(Style::KeyCaps), context), Some(Look::Keyboard(context)));
         }
         assert_eq!(super::FOOT_LOOK, 3);
@@ -1916,14 +1936,15 @@ mod tests {
         let ps = Look::PlayStation.redraw(&own, &square).unwrap();
         let switch = Look::Switch.redraw(&own, &square).unwrap();
         let menu = Look::Keyboard(KeyContext::Menu).redraw(&own, &square).unwrap();
-        let aircraft = Look::Keyboard(KeyContext::Aircraft).redraw(&own, &square).unwrap();
-        let looks: [(Option<Look>, &[u8]); 6] = [
+        let aircraft = keys.clone();
+        let looks: [(Option<Look>, &[u8]); 5] = [
             (None, &own), (Some(Look::Keyboard(KeyContext::Gameplay)), &keys),
             (Some(Look::PlayStation), &ps), (Some(Look::Switch), &switch),
-            (Some(Look::Keyboard(KeyContext::Menu)), &menu), (Some(Look::Keyboard(KeyContext::Aircraft)), &aircraft),
+            (Some(Look::Keyboard(KeyContext::Menu)), &menu),
         ];
-        let (combined, exported) = with_alternates(&switch, &looks, Some(&keys)).unwrap();
-        assert_eq!(exported.len(), 6);
+        let (combined, exported) = with_alternates(&switch, &looks, Some(&keys), Some(&aircraft)).unwrap();
+        assert_eq!(exported.len(), 5);
+        assert!(Movie::parse(&combined).unwrap().classes().unwrap().iter().any(|(_, name)| name.starts_with(super::AIRCRAFT_PLATFORM)));
         assert_eq!(SWITCH_LOOK, LITERAL_LOOK + 1);
         let movie = Movie::parse(&combined).unwrap();
         let classes = movie.classes().unwrap();
@@ -1943,7 +1964,7 @@ mod tests {
         let keys = Look::Keyboard(KeyContext::Gameplay).redraw(&own, &square).unwrap();
         let looks: [(Option<Look>, &[u8]); 2] = [(None, &own), (Some(Look::Keyboard(KeyContext::Gameplay)), &keys)];
 
-        let (combined, exported) = with_alternates(&keys, &looks, Some(&keys)).unwrap();
+        let (combined, exported) = with_alternates(&keys, &looks, Some(&keys), None).unwrap();
 
         let movie = Movie::parse(&combined).expect("a whole movie, its length in its header");
         let classes = movie.classes().unwrap();
