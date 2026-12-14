@@ -4968,6 +4968,13 @@ mod tests {
         }
     }
     #[test]
+    fn selectable_prompt_modes_do_not_include_keyboard_contexts() {
+        assert_eq!(PromptMode::ALL.map(PromptMode::as_str), ["auto", "keys", "xbox", "playstation", "switch"]);
+        for context in ["menu", "aircraft", "MenuKeys", "AircraftKeys"] {
+            assert_eq!(PromptMode::parse(context), None);
+        }
+    }
+    #[test]
     fn controller_prompts_are_independent_of_keyboard_input() {
         for (style, expected) in [
             ("xbox", PromptMode::Xbox),

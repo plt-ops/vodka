@@ -23,7 +23,7 @@ use larp_formats::gfx;
 use larp_loader::{LoadedImage, SlotError};
 
 use super::{
-    Exported, HookOffsets, ICON_CLASS, LIVE_PLATFORM, LOOK_MARKERS, LOOK_PROBE, Refusal, Style,
+    Exported, HookOffsets, ICON_CLASS, LIVE_PLATFORM, LOOK_MARKERS, LOOK_PROBE, Refusal, Look, Style, KeyContext,
     font::Fonts, icon_class, icon_number, with_alternates,
 };
 
@@ -106,9 +106,20 @@ struct Choice {
 
 static CHOICE: OnceLock<Choice> = OnceLock::new();
 
-/// The styles drawn; key caps until the hook is placed.
-fn styles() -> &'static [Style] {
-    CHOICE.get().map_or(&[Style::KeyCaps], |choice| &choice.styles)
+/// Expand Keyboard into private cache entries; controller selections stay independent.
+fn prepared_looks(styles: &[Style]) -> Vec<Look> {
+    let mut looks = Vec::new();
+    for &style in styles {
+        match style {
+            Style::KeyCaps => looks.extend([KeyContext::Gameplay, KeyContext::Menu, KeyContext::Aircraft].map(Look::Keyboard)),
+            controller => looks.push(Look::from(controller)),
+        }
+    }
+    looks
+}
+
+fn styles() -> Vec<Look> {
+    prepared_looks(CHOICE.get().map_or(&[Style::KeyCaps], |choice| &choice.styles))
 }
 
 /// What this load shows; key caps until the hook is placed.
@@ -126,24 +137,17 @@ fn choice_code(style: Option<Style>) -> u8 {
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
         Some(Style::Switch) => 3,
-        Some(Style::MenuKeys) => 4,
-        Some(Style::AircraftKeys) => 5,
     }
 }
 
-/// Logs what the title loads the icon movie with, when it changed.
+/// Log the selected prompt style, independently of keyboard context.
 fn log_choice(style: Option<Style>) {
-    if LOGGED.swap(choice_code(style), Ordering::Relaxed) == choice_code(style) {
-        return;
-    }
+    if LOGGED.swap(choice_code(style), Ordering::Relaxed) == choice_code(style) { return; }
     match style {
         None => tracing::info!("prompts: the title loads the icon movie with its Xbox pictures"),
         Some(Style::KeyCaps) => tracing::info!("prompts: the title loads the icon movie with key caps"),
-        Some(Style::MenuKeys | Style::AircraftKeys) => tracing::info!("prompts: prepared contextual keyboard labels"),
         Some(Style::Switch) => tracing::info!("prompts: the title loads the icon movie with Switch Pro labels"),
-        Some(Style::PlayStation) => {
-            tracing::info!("prompts: the title loads the icon movie with PlayStation symbols");
-        }
+        Some(Style::PlayStation) => tracing::info!("prompts: the title loads the icon movie with PlayStation symbols"),
     }
 }
 
@@ -171,7 +175,7 @@ fn warn_once(warning: Warning) {
 /// A movie the store handed over and our copy of it redrawn in a style.
 struct Drawn {
     original: Box<[u8]>,
-    style: Style,
+    style: Look,
     redrawn: &'static [u8],
 }
 
@@ -182,14 +186,14 @@ struct Stored {
     tag: String,
     address: usize,
     len: usize,
-    served: Vec<(Option<Style>, &'static [u8])>,
+    served: Vec<(Option<Look>, &'static [u8])>,
 }
 
 /// A served copy of an icon movie, made once for each distinct original and
 /// look of its own icon classes.
 struct Combined {
     original: Box<[u8]>,
-    base: Option<Style>,
+    base: Option<Look>,
     movie: &'static [u8],
 }
 
@@ -199,7 +203,7 @@ struct Combined {
 /// long as it runs.
 struct Kept {
     drawn: Vec<Drawn>,
-    refused: Vec<(Style, Box<[u8]>)>,
+    refused: Vec<(Look, Box<[u8]>)>,
     combined: Vec<Combined>,
     stored: Vec<Stored>,
 }
@@ -241,14 +245,9 @@ pub enum Refused {
 pub unsafe fn install(
     image: &LoadedImage,
     offsets: HookOffsets,
-    mut styles: Vec<Style>,
+    styles: Vec<Style>,
     pick: Pick,
 ) -> Result<(), Refused> {
-    if styles.contains(&Style::KeyCaps) {
-        for style in [Style::MenuKeys, Style::AircraftKeys] {
-            if !styles.contains(&style) { styles.push(style); }
-        }
-    }
     let assign_string = image.code_address(offsets.string_assign.0)?;
     let slot = offsets.movie_address_builder.0;
     // SAFETY: no title thread runs, per the caller.
@@ -407,7 +406,7 @@ struct NotIconMovie;
 /// tried again.
 fn redrawn(
     original: &[u8],
-    style: Style,
+    style: Look,
     fonts: &OnceCell<Fonts>,
 ) -> Result<Option<&'static [u8]>, NotIconMovie> {
     let drawn_before = |kept: &Kept| {
@@ -451,13 +450,13 @@ fn redrawn(
             });
             drop(kept);
             match style {
-                Style::KeyCaps => tracing::info!(
+                Look::Keyboard(KeyContext::Gameplay) => tracing::info!(
                     bytes = redrawn.len(),
                     "prompts: key caps drawn into the icon movie"
                 ),
-                Style::MenuKeys | Style::AircraftKeys => tracing::info!(bytes = redrawn.len(), "prompts: contextual keyboard labels drawn"),
-                Style::Switch => tracing::info!(bytes = redrawn.len(), "prompts: Switch Pro labels drawn into the icon movie"),
-                Style::PlayStation => tracing::info!(
+                Look::Keyboard(KeyContext::Menu) | Look::Keyboard(KeyContext::Aircraft) => tracing::info!(bytes = redrawn.len(), "prompts: contextual keyboard labels drawn"),
+                Look::Switch => tracing::info!(bytes = redrawn.len(), "prompts: Switch Pro labels drawn into the icon movie"),
+                Look::PlayStation => tracing::info!(
                     bytes = redrawn.len(),
                     "prompts: PlayStation symbols drawn into the icon movie"
                 ),
@@ -483,9 +482,9 @@ fn redrawn(
 /// `base_movie` itself when that cannot be made, or the cache is full.
 fn combined(
     original: &[u8],
-    base: Option<Style>,
+    base: Option<Look>,
     base_movie: &'static [u8],
-    looks: &[(Option<Style>, &[u8])],
+    looks: &[(Option<Look>, &[u8])],
     driving: &OnceCell<Option<Vec<u8>>>,
     fonts: &OnceCell<Fonts>,
 ) -> &'static [u8] {
@@ -508,7 +507,7 @@ fn combined(
     // movies. On a cache hit no font is opened and no movie is redrawn.
     let driving = driving.get_or_init(|| {
         let bound = super::DRIVING_KEYS.get()?;
-        if !looks.iter().any(|(style, _)| *style == Some(Style::KeyCaps)) {
+        if !looks.iter().any(|(style, _)| *style == Some(Look::Keyboard(KeyContext::Gameplay))) {
             return None;
         }
         let glyph = |character| fonts.get_or_init(Fonts::open).glyph(character);
@@ -553,10 +552,10 @@ unsafe fn keep(memory: &InMemory) {
     // SAFETY: forwarded from the caller.
     let original = unsafe { copy_of(memory) };
     let fonts = OnceCell::new();
-    let mut served: Vec<(Option<Style>, &'static [u8])> = Vec::new();
+    let mut served: Vec<(Option<Look>, &'static [u8])> = Vec::new();
     if let Some(original) = &original {
-        let mut redrawn: Vec<(Style, &'static [u8])> = Vec::new();
-        for &style in styles() {
+        let mut redrawn: Vec<(Look, &'static [u8])> = Vec::new();
+        for style in styles() {
             match self::redrawn(original, style, &fonts) {
                 Ok(Some(copy)) => redrawn.push((style, copy)),
                 Ok(None) => {}
@@ -566,7 +565,7 @@ unsafe fn keep(memory: &InMemory) {
         }
         if !redrawn.is_empty() {
             let own: &'static [u8] = own_movie(original);
-            let mut looks: Vec<(Option<Style>, &'static [u8])> = vec![(None, own)];
+            let mut looks: Vec<(Option<Look>, &'static [u8])> = vec![(None, own)];
             looks.extend(redrawn.iter().map(|&(style, movie)| (Some(style), movie)));
             let driving = OnceCell::new();
             for &(base, base_movie) in &looks {
@@ -607,7 +606,7 @@ fn own_movie(original: &[u8]) -> &'static [u8] {
 
 /// The copies served of the movie the store keeps at `memory`, one per look
 /// of its own icon classes.
-fn served(memory: &InMemory) -> Option<Vec<(Option<Style>, &'static [u8])>> {
+fn served(memory: &InMemory) -> Option<Vec<(Option<Look>, &'static [u8])>> {
     kept()
         .stored
         .iter()
@@ -625,9 +624,9 @@ fn serve(title: &Title, out: *mut UiString, name: UiString, memory: &InMemory) {
         return;
     };
     let picked = pick();
-    let Some(&(style, movie)) = copies
+    let Some(&(_, movie)) = copies
         .iter()
-        .find(|(base, _)| *base == picked)
+        .find(|(base, _)| *base == picked.map(Look::from))
         .or_else(|| copies.iter().find(|(base, _)| base.is_none()))
     else {
         return;
@@ -641,7 +640,7 @@ fn serve(title: &Title, out: *mut UiString, name: UiString, memory: &InMemory) {
     // SAFETY: the title's own string assignment on the answer string, the
     // way the title's function has just assigned it; the text is copied.
     unsafe { (title.assign_string)(out, text.as_ptr()) };
-    log_choice(style);
+    log_choice(picked);
 }
 
 /// The title's movie address function, with the icon movie's address
@@ -684,22 +683,22 @@ extern "system" fn movie_address(this: *mut c_void, out: *mut UiString, location
 /// icon movie served, as bits; none until one is made.
 static EXPORTED: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
-fn look_index(style: Option<Style>) -> usize {
+fn look_index(style: Option<Look>) -> usize {
     match style {
         None => 0,
-        Some(Style::KeyCaps) => 1,
-        Some(Style::PlayStation) => 2,
-        Some(Style::Switch) => 3,
-        Some(Style::MenuKeys) => 4,
-        Some(Style::AircraftKeys) => 5,
+        Some(Look::Keyboard(KeyContext::Gameplay)) => 1,
+        Some(Look::PlayStation) => 2,
+        Some(Look::Switch) => 3,
+        Some(Look::Keyboard(KeyContext::Menu)) => 4,
+        Some(Look::Keyboard(KeyContext::Aircraft)) => 5,
     }
 }
 
-fn marker_index(style: Option<Style>) -> usize {
+fn marker_index(style: Option<Look>) -> usize {
     match style {
-        Some(Style::Switch) => super::SWITCH_LOOK,
-        Some(Style::MenuKeys) => super::MENU_LOOK,
-        Some(Style::AircraftKeys) => super::AIRCRAFT_LOOK,
+        Some(Look::Switch) => super::SWITCH_LOOK,
+        Some(Look::Keyboard(KeyContext::Menu)) => super::MENU_LOOK,
+        Some(Look::Keyboard(KeyContext::Aircraft)) => super::AIRCRAFT_LOOK,
         _ => look_index(style),
     }
 }
@@ -726,11 +725,11 @@ fn live_names() -> &'static [Box<[u8]>] {
 /// look picked now.
 fn redirected(name: &[u8]) -> Option<&'static [u8]> {
     if name == LOOK_PROBE {
-        return Some(LOOK_MARKERS[marker_index(super::current_key_style(pick()))]);
+        return Some(LOOK_MARKERS[marker_index(super::current_key_look(pick()))]);
     }
     if let Some(number) = super::cap_number(name) {
-        let marker = match super::current_key_style(pick()) {
-            Some(Style::KeyCaps) => super::KeyCapLayout(super::KEY_CAPS.load(Ordering::Relaxed)).marker(number),
+        let marker = match super::current_key_look(pick()) {
+            Some(Look::Keyboard(KeyContext::Gameplay)) => super::KeyCapLayout(super::KEY_CAPS.load(Ordering::Relaxed)).marker(number),
             controller => marker_index(controller),
         };
         return Some(LOOK_MARKERS[marker]);
@@ -803,7 +802,7 @@ mod tests {
     use std::sync::atomic::{AtomicU8, Ordering};
 
     use super::super::playstation::tests::title_like;
-    use super::super::{ICON_CLASS, LIVE_PLATFORM, LOOK_MARKERS, LOOK_PROBE, Style, icon_class};
+    use super::super::{ICON_CLASS, LIVE_PLATFORM, LOOK_MARKERS, LOOK_PROBE, Style, KeyContext, icon_class};
     use super::{
         CLASS_LOOKUP, EXPORTED, VALUE_OBJECT, VALUE_OBJECT_OFFSET_WORDS, class_lookup, holds_object,
         redirected,
@@ -967,17 +966,18 @@ mod tests {
     static WANTED: AtomicU8 = AtomicU8::new(1);
 
     fn want(style: Option<Style>) {
-        let code = match style {
-            None => 0,
-            Some(Style::KeyCaps) => 1,
-            Some(Style::PlayStation) => 2,
-            Some(Style::Switch) => 3,
-            Some(Style::MenuKeys) => 4,
-            Some(Style::AircraftKeys) => 5,
-        };
-        WANTED.store(code, Ordering::Relaxed);
+        WANTED.store(super::choice_code(style), Ordering::Relaxed);
     }
-
+    #[test]
+    fn keyboard_selection_alone_prepares_contextual_pictures() {
+        use super::{Style, Look, KeyContext, prepared_looks, choice_code};
+        assert_eq!(prepared_looks(&[Style::KeyCaps]), [
+            Look::Keyboard(KeyContext::Gameplay), Look::Keyboard(KeyContext::Menu), Look::Keyboard(KeyContext::Aircraft),
+        ]);
+        assert_eq!(prepared_looks(&[Style::PlayStation]), [Look::PlayStation]);
+        assert_eq!(prepared_looks(&[Style::Switch]), [Look::Switch]);
+        assert_eq!([None, Some(Style::KeyCaps), Some(Style::PlayStation), Some(Style::Switch)].map(choice_code), [0, 1, 2, 3]);
+    }
     #[test]
     fn a_movie_loaded_by_name_is_answered_with_the_redrawn_copy_of_what_the_store_holds() {
         assert!(
@@ -991,13 +991,11 @@ mod tests {
         assert!(
             CHOICE
                 .set(Choice {
-                    styles: vec![Style::KeyCaps, Style::PlayStation, Style::Switch, Style::MenuKeys, Style::AircraftKeys],
+                    styles: vec![Style::KeyCaps, Style::PlayStation, Style::Switch],
                     pick: Box::new(|| match WANTED.load(Ordering::Relaxed) {
                         1 => Some(Style::KeyCaps),
                         2 => Some(Style::PlayStation),
                         3 => Some(Style::Switch),
-                        4 => Some(Style::MenuKeys),
-                        5 => Some(Style::AircraftKeys),
                         _ => None,
                     }),
                 })
@@ -1064,12 +1062,14 @@ mod tests {
         let class = [ICON_CLASS, number.to_string().as_bytes()].concat();
         let live = icon_class(LIVE_PLATFORM, number);
         assert_eq!(redirected(&class).map(<[u8]>::to_vec), Some(live));
-        want(Some(Style::MenuKeys));
+        want(Some(Style::KeyCaps));
+        KeyContext::Menu.show();
         assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::MENU_LOOK]));
-        want(Some(Style::AircraftKeys));
+        KeyContext::Aircraft.show();
         assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::AIRCRAFT_LOOK]));
         want(Some(Style::Switch));
         assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[super::super::SWITCH_LOOK]));
+        KeyContext::Gameplay.show();
         want(Some(Style::PlayStation));
         assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[2]));
         want(Some(Style::KeyCaps));
