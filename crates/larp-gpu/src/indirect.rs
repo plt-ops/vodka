@@ -1596,7 +1596,8 @@ mod tests {
             (240 * 136, [PART, 65_025, 0, 0]),
         ] {
             let records = split_on_card_for("9a33a94e28209a2f", [4 * tiles, 1, 1]);
-            assert_eq!(records, expected.map(|x| [x, 1, 1]));
+            assert_eq!(&records[..expected.len()], &expected.map(|x| [x, 1, 1]));
+            assert!(records[expected.len()..].iter().all(|r| *r == [0, 1, 1]));
         }
     }
 
