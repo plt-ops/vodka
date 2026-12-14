@@ -6,6 +6,8 @@ use crate::{Console, Unimplemented};
 
 #[path = "gi_ultra.rs"]
 mod gi_ultra;
+#[path = "truekeys.rs"]
+mod truekeys;
 
 pub fn run(
     exe: &Path,
@@ -24,8 +26,14 @@ pub fn run(
     // A title that relaunched itself: the old process must be gone first.
     larp_hle::modules::lifecycle::wait_for_previous();
     let cfg = larp_core::Config::load()?;
+    let backend = larp_core::input_backend::Backend::parse(&std::env::var("LARP_INPUT_BACKEND").unwrap_or_else(|_| "vodka".into())).map_err(anyhow::Error::msg)?;
+    backend.activate();
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
+    let import_dir = if backend == larp_core::input_backend::Backend::TrueKeys { truekeys::import_directory(&original)? } else { [0, 0] };
     let mut prepared = larp_loader::prepare(&original)?;
+    if backend == larp_core::input_backend::Backend::TrueKeys {
+        truekeys::validate(&original, exe)?;
+    }
     let hash = prepared.original_hash.to_hex();
     match larp_game::identify(&hash) {
         Some(build) => println!("build          {} ({hash})", build.label),
@@ -131,6 +139,11 @@ pub fn run(
     let exe_name = exe.file_name().unwrap_or_default().to_string_lossy();
     show(&exe_name, image.bind_imports(&with_dlls, policy)?);
     if !execute {
+        if backend == larp_core::input_backend::Backend::TrueKeys {
+            // SAFETY: preflight uses the checked private image with bound imports.
+            // It exercises startup icon hooks without running a title thread.
+            unsafe { truekeys::start(image.base(), import_dir)?; }
+        }
         println!("not executing (pass --execute to start the title)");
         return Ok(());
     }
@@ -168,7 +181,7 @@ pub fn run(
     // On-screen button prompts (PC keyboard key caps, PlayStation, or stock Xbox):
     //   LARP_PROMPTS env var overrides; otherwise `Prompts` in `bindings.ini`
     //   (`auto` selects PC keyboard key caps whenever `bindings.ini` is active).
-    {
+    if backend == larp_core::input_backend::Backend::Vodka {
         use larp_game::prompts::Style;
         use larp_hle::modules::gameinput::mnk::{self, PromptMode};
         let env_style = std::env::var("LARP_PROMPTS")
@@ -295,9 +308,14 @@ pub fn run(
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::streamed_final(&hash, image.base());
-    larp_hle::mouselook::install_for(&hash, image.base());
-    larp_hle::vehicle::install_for(&hash, image.base());
-    larp_hle::native_actions::install_for(&hash, image.base());
+    if backend == larp_core::input_backend::Backend::Vodka {
+        larp_hle::mouselook::install_for(&hash, image.base());
+        larp_hle::vehicle::install_for(&hash, image.base());
+        larp_hle::native_actions::install_for(&hash, image.base());
+    } else {
+        // SAFETY: checked supported build, bound imports, before spawn_main.
+        unsafe { truekeys::start(image.base(), import_dir)?; }
+    }
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());
     crate::hooks::reflex(&hash, image.base());

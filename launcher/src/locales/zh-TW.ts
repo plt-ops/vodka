@@ -1,6 +1,11 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Edit TrueKeys controls in {0}.": "在 {0} 中編輯 TrueKeys 控制。",
+  "Vodka": "Vodka",
+  "Keyboard and mouse backend": "鍵盤和滑鼠輸入",
+  "Requires a new game session. TrueKeys uses native keyboard actions. Use Vodka for controller sessions.": "需要重新啟動遊戲工作階段。TrueKeys 使用原生鍵盤操作。使用控制器時請選擇 Vodka。",
+  "TrueKeys (native keyboard/mouse)": "TrueKeys（原生鍵盤/滑鼠）",
   "Apply FSR preset": "套用 FSR 預設",
   "Check setup again after changing the runner or paths.": "變更相容層或路徑後請重新檢查設定。",
   "Check the runner in System before playing.": "開始遊戲前請在「系統」中檢查相容層。",

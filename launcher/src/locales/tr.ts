@@ -1,4 +1,9 @@
 export default {
+  "Edit TrueKeys controls in {0}.": "TrueKeys kontrollerini {0} dosyasında düzenleyin.",
+  "Vodka": "Vodka",
+  "Keyboard and mouse backend": "Klavye ve fare girdisi",
+  "Requires a new game session. TrueKeys uses native keyboard actions. Use Vodka for controller sessions.": "Yeni bir oyun oturumu gerektirir. TrueKeys yerel klavye eylemlerini kullanır. Kontrolcüyle oynamak için Vodka seçin.",
+  "TrueKeys (native keyboard/mouse)": "TrueKeys (yerel klavye/fare)",
   "Apply FSR preset": "FSR ön ayarını uygula",
   "Check setup again after changing the runner or paths.": "Uyumluluk katmanını veya yolları değiştirdikten sonra kurulumu yeniden kontrol edin.",
   "Check the runner in System before playing.": "Oynamadan önce Sistem sekmesinden uyumluluk katmanını kontrol edin.",

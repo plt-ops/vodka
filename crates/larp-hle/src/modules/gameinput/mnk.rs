@@ -1273,6 +1273,7 @@ fn controller_prompts(b: &Bindings) -> PromptMode {
 }
 
 fn store() -> Option<&'static LiveStore> {
+    if larp_core::input_backend::truekeys() { return None; }
     static STORE: OnceLock<Option<LiveStore>> = OnceLock::new();
     STORE
         .get_or_init(|| {
@@ -3003,6 +3004,33 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn embedded_backend_leaves_host_bindings_and_input_inactive() {
+        use std::process::Command;
+        const CHILD: &str = "VODKA_TEST_EMBEDDED_INPUT_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let path = std::path::PathBuf::from(std::env::var_os("LARP_MNK_BINDINGS").unwrap());
+            let before = std::fs::read(&path).unwrap();
+            larp_core::input_backend::Backend::TrueKeys.activate();
+            assert!(!super::enabled());
+            assert!(super::aim_settings().is_none());
+            assert!(super::vehicle_settings().is_none());
+            assert_eq!(before, std::fs::read(&path).unwrap());
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("vodka-native-input-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bindings.ini");
+        std::fs::write(&path, "Enabled = 1\nPrompts = switch\nFocus = CapsLock, Mouse4\n").unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "modules::gameinput::mnk::tests::embedded_backend_leaves_host_bindings_and_input_inactive"])
+            .env(CHILD, "1").env("LARP_MNK", "1").env("LARP_MNK_BINDINGS", &path)
+            .status().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert!(status.success());
+    }
+
     use super::*;
 
     #[test]

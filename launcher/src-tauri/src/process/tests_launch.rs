@@ -749,3 +749,15 @@ fn powershell_quoting_doubles_every_quote_powershell_reads_as_one() {
         "'\u{2018}\u{2018}a\u{201A}\u{201A}b\u{201B}\u{201B}'"
     );
 }
+
+#[test]
+fn input_backend_is_explicit_and_keeps_the_profile_bindings() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut cfg = shader_config(root);
+    for backend in ["vodka", "truekeys"] {
+        cfg.launch.input_backend = backend.into();
+        let child = prepare_command_for_adapter(&cfg, root, Kind::Play, None).unwrap();
+        assert_eq!(child_env(&child, "LARP_INPUT_BACKEND"), Some(std::ffi::OsStr::new(backend)));
+    }
+}

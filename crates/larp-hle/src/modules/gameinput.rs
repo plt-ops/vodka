@@ -1803,6 +1803,7 @@ impl State {
         let (typed, retain_taps) = match mnk::sample(&keys, &mut self.taps) {
             _ if holding => (PadState::default(), false),
             Some(sample) => (sample.pad, sample.retain_taps),
+            None if larp_core::input_backend::truekeys() => (PadState::default(), false),
             None if HOST_PAD_USED.load(Ordering::Relaxed) => (PadState::default(), false),
             None => (fallback(&keys), false),
         };

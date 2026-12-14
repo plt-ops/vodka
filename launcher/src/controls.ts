@@ -110,6 +110,13 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'inputBackend',
+    label: 'Keyboard and mouse backend',
+    description: 'Requires a new game session. TrueKeys uses native keyboard actions. Use Vodka for controller sessions.',
+    control: 'select',
+    choices: [['vodka', 'Vodka'], ['truekeys', 'TrueKeys (native keyboard/mouse)']],
+  },
+  {
     key: 'dsInput',
     label: 'PlayStation input',
     description: 'Auto keeps your input overrides. Try SDL if your controller does not respond.',
@@ -509,7 +516,7 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix']
+export const gameTabLaunchFields: string[] = ['inputBackend', 'gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix']
 export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */

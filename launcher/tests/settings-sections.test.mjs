@@ -48,7 +48,7 @@ test('each editable launcher, title, path and binding setting has exactly one se
   assert.deepEqual(Object.keys(actionContexts).sort(), actions.sort())
   assert.deepEqual([...startOnly].sort(), [
     ...regular.filter(m => m[3] === 'Start').map(m => m[1]),
-    ...raw.filter(m => m[2] === 'Start').map(m => m[1]), 'prompts',
+    ...raw.filter(m => m[2] === 'Start').map(m => m[1]), 'prompts', 'inputBackend',
   ].sort())
 })
 

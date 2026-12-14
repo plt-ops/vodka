@@ -61,6 +61,7 @@ fn shared() -> Env {
 
 fn play() -> Env {
     let mut env = shared();
+    env.insert("LARP_INPUT_BACKEND", "vodka");
     env.extend([
         ("LARP_DS_TRIGGER_STRENGTH", "strong"),
         ("LARP_LAZY_PIPELINES", "0"),
@@ -217,6 +218,7 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
     assert!(!root.join(MFG_UI_INI).exists());
 
     expected.extend([
+        ("LARP_INPUT_BACKEND", "vodka"),
         ("LARP_ASYNC_COMPUTE", "0"),
         ("LARP_DLSS_PRESET", "K"),
         ("LARP_DSTORAGE_CACHE_GB", "0"),
@@ -457,7 +459,7 @@ fn explicit_profile_and_play_probe_have_different_guards_and_environments() {
 // Independent snapshot, including launch settings supplied by the shared title schema.
 const MANAGED: &str = "
     LOG GAME_DIR CACHE_DIR SHADER_REPLACE DATA_DIR DLSS_PATH FSR_PATH XESS_PATH
-    STREAMLINE_DIR MNK_BINDINGS OVERLAY_THEME XESS_FG MFG_UNLOCKER DLSS_PRESET
+    STREAMLINE_DIR MNK_BINDINGS INPUT_BACKEND OVERLAY_THEME XESS_FG MFG_UNLOCKER DLSS_PRESET
     DLSS_INT8 DLSS_INT8_DIR OWNED RT SUBRENDER_WORKERS LAZY_PIPELINES PERF_OVERLAY
     HIDE_PIPELINE_BANNER GAME_LANGUAGE ULTRAWIDE MODS_DIR NO_TEARING VSYNC ASYNC_COMPUTE
     WEATHER_FIX DS_TRIGGERS DS_HAPTICS DS_TRIGGER_STRENGTH DS_LIGHTBAR MIP_BIAS

@@ -1,5 +1,10 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Edit TrueKeys controls in {0}.": "Измените управление TrueKeys в {0}.",
+  "Vodka": "Vodka",
+  "Keyboard and mouse backend": "Ввод с клавиатуры и мыши",
+  "Requires a new game session. TrueKeys uses native keyboard actions. Use Vodka for controller sessions.": "Требуется новая игровая сессия. TrueKeys использует нативные действия клавиатуры. Для игры с контроллером выберите Vodka.",
+  "TrueKeys (native keyboard/mouse)": "TrueKeys (нативные клавиатура/мышь)",
   "Apply FSR preset": "Применить профиль FSR",
   "Check setup again after changing the runner or paths.": "Проверьте конфигурацию снова после смены слоя совместимости или путей.",
   "Check the runner in System before playing.": "Проверьте слой совместимости в разделе «Система» перед игрой.",

@@ -302,6 +302,10 @@ function renderBindingSwitch(key: keyof Bindings, label: string, description = '
 }
 
 function renderKeybindsTab(): string {
+  if (state.config.launch.inputBackend === 'truekeys') {
+    const path = state.config.paths.larpExe.replace(/[^\\/]+$/, '') + 'truekeys/truekeys.ini'
+    return '<div class="adv-section"><h3 class="adv-section-title">TrueKeys</h3><p>' + tx('Edit TrueKeys controls in {0}.', path) + '</p></div>'
+  }
   if (state.bindingsLoading && !state.bindingsState) {
     return `<div class="empty-state">${tx('Loading bindings.ini…')}</div>`
   }

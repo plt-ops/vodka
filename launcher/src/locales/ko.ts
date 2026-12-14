@@ -1,6 +1,11 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Edit TrueKeys controls in {0}.": "{0}에서 TrueKeys 조작을 편집하세요.",
+  "Vodka": "Vodka",
+  "Keyboard and mouse backend": "키보드 및 마우스 입력",
+  "Requires a new game session. TrueKeys uses native keyboard actions. Use Vodka for controller sessions.": "새 게임 세션이 필요합니다. TrueKeys는 기본 키보드 동작을 사용합니다. 컨트롤러로 플레이할 때는 Vodka를 사용하세요.",
+  "TrueKeys (native keyboard/mouse)": "TrueKeys (기본 키보드/마우스)",
   "Apply FSR preset": "FSR 프리셋 적용",
   "Check setup again after changing the runner or paths.": "호환성 계층이나 경로를 변경한 후 설정을 다시 확인하세요.",
   "Check the runner in System before playing.": "플레이하기 전에 시스템에서 호환성 계층을 확인하세요.",

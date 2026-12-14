@@ -78,6 +78,7 @@ mod ds_input {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LaunchOptions {
+    pub input_backend: String,
     pub console: String,
     pub resolution: String,
     pub skip_intro: bool,
@@ -118,6 +119,7 @@ pub struct LaunchOptions {
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
+            input_backend: "vodka".into(),
             console: "series-s".into(),
             resolution: DEFAULT.into(),
             skip_intro: true,
@@ -289,6 +291,7 @@ impl Config {
         #[cfg(target_os = "linux")]
         self.linux.overrides()?;
         let options = &self.launch;
+        ensure!(matches!(options.input_backend.as_str(), "vodka" | "truekeys"), "Choose Vodka or TrueKeys input");
         ensure!(
             matches!(options.console.as_str(), "series-x" | "series-s"),
             "Choose a console"
@@ -543,6 +546,18 @@ mod tests {
         assert!(check_runner_names(alias, Some(launcher)).is_err());
         assert!(check_runner_names(launcher, None).is_err());
         assert!(check_runner_names(alias, Some(Path::new("vodka.exe"))).is_ok());
+    }
+
+    #[test]
+    fn input_backend_defaults_preserve_controller_sessions() {
+        let mut config = Config::default();
+        assert_eq!(config.launch.input_backend, "vodka");
+        config.launch.input_backend = "truekeys".into();
+        config.validate().unwrap();
+        let saved = serde_json::to_vec(&config).unwrap();
+        assert_eq!(serde_json::from_slice::<Config>(&saved).unwrap(), config);
+        config.launch.input_backend = "auto".into();
+        assert!(config.validate().is_err());
     }
 
     #[test]

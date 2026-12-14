@@ -26,6 +26,6 @@ export function settingsSections(definitions: Iterable<Definition>, overrides: r
 // Only When::Start settings must wait for another launch. When::Reset
 // settings can also take effect when the game recreates its renderer.
 export const startOnly = new Set([
-  'resolution', 'hdr', 'depth_of_field', 'vignette', 'aim_vignette', 'dark_edges',
+  'inputBackend', 'resolution', 'hdr', 'depth_of_field', 'vignette', 'aim_vignette', 'dark_edges',
   'heat_haze', 'reflection_quality', 'prompts',
 ])

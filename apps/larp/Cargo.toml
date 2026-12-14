@@ -12,6 +12,7 @@ name = "vodka"
 path = "src/main.rs"
 
 [dependencies]
+truekeys-runtime = { path = "../../vendor/truekeys/crates/runtime", features = ["embedded"] }
 larp-core.workspace = true
 larp-pe.workspace = true
 larp-loader.workspace = true

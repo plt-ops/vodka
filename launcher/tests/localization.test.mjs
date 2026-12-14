@@ -621,6 +621,7 @@ function keyboardFixture() {
     ts.isFunctionDeclaration(node) && ['renderBindingSwitch', 'renderKeybindsTab'].includes(node.name?.text))
   const state = {
     bindingsLoading: false, bindingsSource: undefined, bindingsState: { keys: {}, aimSensitivity: 0.0015, sensitivity: 0.135 },
+    config: { launch: { inputBackend: 'vodka' }, paths: { larpExe: 'C:/Vodka/vodka.exe' } },
     bindingConflicts, autoPadLayoutControl, keybindGroups, boot: { singleKeyActions: [] }, capturingBind: null, lookKeysOpen: false,
     promptStyleOptions, autoCenterOptions, sprintModeOptions, icons: {}, dualsenseFields: [], renderFieldByKey: () => '',
     t, tx: (...args) => esc(t(...args)), esc, renderSwitch, renderChoices,
@@ -833,4 +834,14 @@ test('updater lines without a version are translated whole, never as a file name
     }
   }
   await setLanguage('en', null)
+})
+
+
+test('native backend points to its own bindings without legacy rebind controls', async () => {
+  await setLanguage('en', null)
+  const state = keyboardFixture()
+  state.config.launch.inputBackend = 'truekeys'
+  const html = state.renderKeybindsTab()
+  assert.match(html, /C:\/Vodka\/truekeys\/truekeys.ini/)
+  assert.doesNotMatch(html, /data-kb-capture|data-kb-bool/)
 })

@@ -1,5 +1,10 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Edit TrueKeys controls in {0}.": "在 {0} 中编辑 TrueKeys 控制。",
+  "Vodka": "Vodka",
+  "Keyboard and mouse backend": "键盘和鼠标输入",
+  "Requires a new game session. TrueKeys uses native keyboard actions. Use Vodka for controller sessions.": "需要重新启动游戏会话。TrueKeys 使用原生键盘操作。使用控制器时请选择 Vodka。",
+  "TrueKeys (native keyboard/mouse)": "TrueKeys（原生键盘/鼠标）",
   "Apply FSR preset": "应用 FSR 预设",
   "Check setup again after changing the runner or paths.": "更改兼容层或路径后请重新检查配置。",
   "Check the runner in System before playing.": "开始游戏前请在“系统”中检查兼容层。",

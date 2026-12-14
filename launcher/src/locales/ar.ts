@@ -1,4 +1,9 @@
 export default {
+  "Edit TrueKeys controls in {0}.": "عدّل عناصر تحكم TrueKeys في {0}.",
+  "Vodka": "Vodka",
+  "Keyboard and mouse backend": "مصدر إدخال لوحة المفاتيح والماوس",
+  "Requires a new game session. TrueKeys uses native keyboard actions. Use Vodka for controller sessions.": "يتطلب جلسة لعب جديدة. يستخدم TrueKeys إجراءات لوحة المفاتيح الأصلية. استخدم Vodka لجلسات وحدة التحكم.",
+  "TrueKeys (native keyboard/mouse)": "TrueKeys (لوحة مفاتيح وماوس أصليان)",
   "Apply FSR preset": "تطبيق إعداد FSR المسبق",
   "Check setup again after changing the runner or paths.": "افحص الإعداد مجدداً بعد تغيير طبقة التوافق أو المسارات.",
   "Check the runner in System before playing.": "افحص طبقة التوافق في النظام قبل اللعب.",
