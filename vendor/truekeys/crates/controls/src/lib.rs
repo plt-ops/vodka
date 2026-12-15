@@ -132,6 +132,9 @@ mod game {
 
     impl Log {
         fn open() -> Log {
+            if !host::log::enabled() {
+                return Log { file: None, buf: String::new(), t0: 0 };
+            }
             let dir = sys::exe_dir();
             let mut run = 1;
             while run < 9999
@@ -143,10 +146,12 @@ mod game {
             Log { file, buf: String::new(), t0: sys::now_ms() }
         }
         fn line(&mut self, s: &str) {
+            if !host::log::enabled() { return; }
             let t = sys::now_ms().saturating_sub(self.t0);
             let _ = write!(self.buf, "{:>8}.{:03} {}\n", t / 1000, t % 1000, s);
         }
         fn flush(&mut self) {
+            if !host::log::enabled() { return; }
             let _timing = host::profiling::Span::new("log_batch");
             if self.buf.is_empty() {
                 return;

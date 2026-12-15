@@ -190,6 +190,8 @@ pub struct Config {
     /// `log_reads = on`: the run log says which actions the game starts / stops reading (finding
     /// what a new screen or minigame listens to).
     pub log_reads: bool,
+    /// Ordinary diagnostic logging, selected at startup by the embedded host.
+    pub logging: bool,
     /// The trigger pressure meter's key: while held, the mouse's up / down sets the meter (and
     /// doesn't turn the camera). None: no meter (`*level` stays at full).
     pub pressure_key: Option<u16>,
@@ -242,7 +244,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, wheel_ms: 120, wheel_gap_ms: 130, host_pad_ignored: true, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
+        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, wheel_ms: 120, wheel_gap_ms: 130, host_pad_ignored: true, log_reads: false, logging: true, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
     }
 }
 
@@ -652,6 +654,13 @@ impl Config {
                     _ => return Err(alloc::format!("{key}: expected on or off")),
                 };
                 if key == "map_drag_invert" { self.map_drag_invert = on } else { self.map_wheel_invert = on }
+            }
+            "logging" => {
+                self.logging = match value.to_ascii_lowercase().as_str() {
+                    "on" | "true" | "1" => true,
+                    "off" | "false" | "0" => false,
+                    _ => return Err(alloc::format!("logging: expected on or off, not {value}")),
+                }
             }
             "log_reads" => {
                 self.log_reads = match value.to_ascii_lowercase().as_str() {
@@ -1295,6 +1304,21 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert!(c.mouse.no_coast && !c.mouse.menu_hover && !c.mouse.menu_click_on_item);
         assert_eq!(c.mouse.menu_pointer_speed, 2.0);
         assert_eq!(c.mouse.phone_navigation_sensitivity, 0.33);
+    }
+
+    #[test]
+    fn logging_defaults_on_and_does_not_change_bindings() {
+        assert!(Config::parse("").0.logging);
+        for value in ["off", "false", "0"] {
+            let (c, notes) = Config::parse(&alloc::format!("[options]\nlogging = {value}\n[foot]\nW = JUMP\n"));
+            assert!(notes.is_empty(), "{notes:?}");
+            assert!(!c.logging);
+            assert!(c.lookup(&c.chain("foot", false), key_code("W").unwrap()).is_some());
+        }
+        assert!(Config::parse("[options]\nlogging = on\n").0.logging);
+        let (c, notes) = Config::parse("[options]\nlogging = invalid\n");
+        assert!(c.logging);
+        assert_eq!(notes.len(), 1);
     }
 
     #[test]

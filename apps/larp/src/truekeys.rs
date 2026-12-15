@@ -94,15 +94,18 @@ mod tests {
 pub unsafe fn start(base: usize, imports: [u32; 2]) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     let dir = directory()?;
+    let config = std::fs::read_to_string(dir.join("truekeys.ini"))
+        .context("Reading TrueKeys logging setting")?;
+    let logging = truekeys_runtime::configure_logging(&config);
     let mut wide: Vec<u16> = dir.as_os_str().encode_wide().collect();
     wide.push(b'\\' as u16);
     // SAFETY: caller's checked image and original import directory.
     ensure!(
         unsafe { truekeys_runtime::start_embedded(base, imports, &wide) },
-        "TrueKeys host initialization failed; see truekeys/truekeys.log"
+        "TrueKeys host initialization failed; enable logging = on in truekeys/truekeys.ini for diagnostics"
     );
     crate::input_profile::attach();
-    tracing::info!(directory = %dir.display(), "input: embedded TrueKeys owns keyboard, mouse and keyboard prompts");
+    tracing::info!(directory = %dir.display(), logging, "input: embedded TrueKeys owns keyboard, mouse and keyboard prompts");
     Ok(())
 }
 

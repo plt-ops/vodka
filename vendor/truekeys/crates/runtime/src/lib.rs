@@ -97,6 +97,15 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
 }
 
+/// Select ordinary diagnostic logging from the native configuration before startup.
+/// This leaves controls, explicit F8/F11 diagnostics and the optional timing observer unchanged.
+#[cfg(feature = "embedded")]
+pub fn configure_logging(text: &str) -> bool {
+    let enabled = config::Config::parse(text).0.logging;
+    log::set_enabled(enabled);
+    enabled
+}
+
 /// Start the pinned keyboard backend inside Vodka, without a stand-in DLL.
 /// # Safety
 /// The supported image has bound imports; no title thread has started.

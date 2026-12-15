@@ -61,6 +61,9 @@ function Wait-Game([int]$seconds) {
 }
 Save-State
 Copy-Item -LiteralPath $ini -Destination (Join-Path $run 'settings.ini')
+if($InputBackend -eq 'truekeys'){
+ Copy-Item -LiteralPath (Join-Path $root 'truekeys\truekeys.ini') -Destination (Join-Path $run 'truekeys.ini')
+}
 Copy-Item -LiteralPath (Join-Path $source 'launcher-config.json') -Destination (Join-Path $run 'source-launcher-config.json')
 $prior=@{}
 foreach ($item in @(Get-ChildItem Env:LARP_*)) { $prior[$item.Name]=$item.Value; Remove-Item -LiteralPath ('Env:'+$item.Name) }

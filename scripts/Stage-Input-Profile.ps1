@@ -11,8 +11,17 @@ foreach($case in @(@('1-Vodka','Vodka'),@('2-TrueKeys','TrueKeys'),@('3-TrueKeys
  $cmd="@echo off`r`ncd /d `"%~dp0`"`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0scripts\profiling\Start-Input-Measurement.ps1`" -RuntimeDir `"%~dp0.`" -Case "+$case[1]+"`r`npause`r`n"
  [IO.File]::WriteAllText((Join-Path $root ($case[0]+'.cmd')),$cmd)
 }
+foreach($case in @(@('4-TrueKeys-No-Logging','TrueKeys','Off'),@('5-TrueKeys-Logging-On','TrueKeys','On'),@('6-TrueKeys-No-Logging-Timed','TrueKeysTimed','Off'))) {
+ $cmd="@echo off`r`ncd /d `"%~dp0`"`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0scripts\profiling\Start-Input-Measurement.ps1`" -RuntimeDir `"%~dp0.`" -Case "+$case[1]+" -Logging "+$case[2]+"`r`npause`r`n"
+ [IO.File]::WriteAllText((Join-Path $root ($case[0]+'.cmd')),$cmd)
+}
 $readme=@'
-Run 1-Vodka.cmd, 2-TrueKeys.cmd, 3-TrueKeys-Timed.cmd, then repeat 2-TrueKeys.cmd.
+Run 4-TrueKeys-No-Logging.cmd, 5-TrueKeys-Logging-On.cmd, then repeat 4-TrueKeys-No-Logging.cmd.
+Use 6-TrueKeys-No-Logging-Timed.cmd to verify disk flushes disappear from the input capture.
+Each logging case changes only the logging option in this test runtime and snapshots its ini
+into the measurement folder. The change applies at the next launch.
+
+The original 1/2/3 cases remain available and keep the current logging setting.
 Exit each game normally before starting the next case. VS Code can stay open.
 
 Each case uses the same instrument-capable executable and shared test cache, with a fresh copy

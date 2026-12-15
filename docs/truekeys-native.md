@@ -47,3 +47,9 @@ Use `scripts/Stage-Input-Profile.ps1 -SourceRuntimeDir <working-runtime> -Output
 The timed case creates `input-timings.csv`, `input-timings.status.json`, `input-summary.csv` and `INPUT-SUMMARY.txt`. Frame pacing remains in `SUMMARY.txt` and `frame-windows.csv`. Summaries include only samples wholly within a completed phase. Zones nest, so never sum them as total CPU/frame time. Wall-time spans include descheduling and do not measure every TrueKeys hook. Compare untimed/timed TrueKeys runs for capture overhead before attributing a hitch.
 
 Normal process ExitProcess may bypass Rust destructors; the periodic CSV flush can leave an unrecorded tail. The status file then reports complete=false. A truncated capture cannot establish absence of spikes. No performance improvement is claimed by this diagnostic build. Background application logging or other optimizations should follow measured results and a repeated keyboard/mouse/controller regression pass.
+
+## Ordinary diagnostic logging
+
+The embedded backend reads `logging = off` under `[options]` in `truekeys/truekeys.ini` before starting. Restart the game after changing it. Omitted or `logging = on` preserves existing diagnostics. This disables creation/writing of `truekeys.log` and `truekeys-run<N>.log`, their disk flushes, and TrueKeys debugger output. Existing files remain untouched. It does not change bindings, controller routing or saves. Explicit F8/F11 diagnostic dumps and the optional `--input-profile` timing capture remain available; avoid F8/F11 during performance comparisons. Vodka's own application logs are separate.
+
+Compare logging on/off using the same executable and route. The initial capture measured approximately 51–54 ms waits inside FlushFileBuffers on the input callback, but not all observed frame spikes coincided with those waits. Disabling logging is not yet a demonstrated frame-pacing improvement.

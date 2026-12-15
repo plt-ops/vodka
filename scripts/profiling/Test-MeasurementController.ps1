@@ -25,6 +25,8 @@ if([IO.File]::ReadAllText("$source\data\7952987A\settings.ini") -ne $original){t
 $copy=[IO.File]::ReadAllText("$runtime\data\7952987A\settings.ini")
 if($copy -notmatch 'upscaler_mode = native' -or $copy -notmatch 'frame_generation = off'){throw 'Profiling settings incorrect.'}
 Write-Host 'PASS: On/Off controller workflow, quoted game paths, safe timing flags, copied saves, three phases, and report generation; no game launched.'
+New-Item -ItemType Directory -Force -Path (Join-Path $runtime 'truekeys') | Out-Null
+[IO.File]::WriteAllText((Join-Path $runtime 'truekeys\truekeys.ini'),"[options]`nlogging = off`n")
 foreach($timed in @($false,$true)) {
  $stubArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $scriptDir 'Test-ControllerStub.ps1'),'-Controller',(Join-Path $scriptDir 'Start-Measurement.ps1'),'-Source',$source,'-Runtime',$runtime,'-Timing','Off','-InputBackend','truekeys','-FreshSaveCopy')
  if($timed){$stubArgs+='-InputProfiling'}
