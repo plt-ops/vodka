@@ -24,7 +24,7 @@ New-Item -ItemType Directory -Path $output | Out-Null
 $baseline=Join-Path $output 'Baseline'
 New-Item -ItemType Directory -Path $baseline | Out-Null
 foreach($name in 'launcher-config.json','bindings.ini') { Copy-Item -LiteralPath (Join-Path $runtime $name) -Destination (Join-Path $baseline $name); Copy-Item -LiteralPath (Join-Path $runtime $name) -Destination (Join-Path $output $name) }
-foreach($name in 'D3D12','dlss','dlss-int8','dlss-nr-compat','fsr','mfg','shader-replace','steam-bg','streamline','ultrawide','webview','xess') {
+foreach($name in 'D3D12','dlss','dlss-int8','dlss-nr-compat','fsr','mfg','shader-replace','steam-bg','streamline','ultrawide','xess') {
  $dir=Join-Path $runtime $name; if(Test-Path -LiteralPath $dir) { Copy-Item -LiteralPath $dir -Destination (Join-Path $output $name) -Recurse }
 }
 foreach($name in 'SDL3.dll','sdl3-license.txt','LICENSE') { $file=Join-Path $runtime $name; if(Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination (Join-Path $output $name) } }
