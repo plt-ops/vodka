@@ -12,6 +12,9 @@
 
 extern crate alloc;
 
+#[cfg(feature = "embedded")]
+pub use truekeys_host::profiling;
+
 #[path = "../../controls/src/config.rs"]
 #[allow(dead_code)]
 mod config;

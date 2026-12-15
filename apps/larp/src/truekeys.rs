@@ -101,6 +101,7 @@ pub unsafe fn start(base: usize, imports: [u32; 2]) -> Result<()> {
         unsafe { truekeys_runtime::start_embedded(base, imports, &wide) },
         "TrueKeys host initialization failed; see truekeys/truekeys.log"
     );
+    crate::input_profile::attach();
     tracing::info!(directory = %dir.display(), "input: embedded TrueKeys owns keyboard, mouse and keyboard prompts");
     Ok(())
 }

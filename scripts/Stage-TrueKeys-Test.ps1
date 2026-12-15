@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$RuntimeDir, [Parameter(Mandatory)][string]$OutputDir)
+param([Parameter(Mandatory)][string]$RuntimeDir, [Parameter(Mandatory)][string]$OutputDir, [string]$EnginePath)
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $runtime=[IO.Path]::GetFullPath($RuntimeDir).TrimEnd('\')
@@ -8,14 +8,14 @@ if(Test-Path -LiteralPath $output) { throw 'Choose a new output folder; existing
 if($output.StartsWith($runtime+'\',[StringComparison]::OrdinalIgnoreCase) -or $runtime.StartsWith($output+'\',[StringComparison]::OrdinalIgnoreCase) -or $output -eq $runtime) { throw 'Test and working runtime folders must be separate.' }
 function Hash([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
 function Snapshot {
- $files=@(Join-Path $runtime 'launcher-config.json'; Join-Path $runtime 'bindings.ini')
+ $files=@(Join-Path $runtime 'launcher-config.json'; Join-Path $runtime 'bindings.ini'; Join-Path $runtime 'truekeys\truekeys.ini')
  foreach($dir in 'data','SteamTV\data','SteamTV\data-adian','SteamTV\profiles') {
   $root=Join-Path $runtime $dir
   if(Test-Path -LiteralPath $root) { $files+=@(Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object FullName) }
  }
  $hashes=@{}; foreach($file in $files) { if(Test-Path -LiteralPath $file -PathType Leaf) { $hashes[$file]=Hash $file } }; return $hashes
 }
-$engine=Join-Path $repo 'target\release\vodka.exe'
+$engine=if($EnginePath){[IO.Path]::GetFullPath($EnginePath)}else{Join-Path $repo 'target\release\vodka.exe'}
 $launcher=Join-Path $repo 'target\launcher\release\larp-launcher.exe'
 $icons=Join-Path $repo 'target\truekeys-assets\input_icons_truekeys.gfx'
 foreach($file in $engine,$launcher,$icons) { if(-not(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Build input missing: $file" } }
@@ -50,6 +50,8 @@ Copy-Item -LiteralPath $launcher -Destination (Join-Path $output 'vodka-launcher
 $native=Join-Path $output 'truekeys'; New-Item -ItemType Directory -Path $native | Out-Null
 Copy-Item -LiteralPath $icons -Destination (Join-Path $native 'input_icons_truekeys.gfx')
 foreach($pair in @(@('config\truekeys.ini','truekeys.ini'),@('LICENSE','LICENSE'),@('THIRD-PARTY.md','THIRD-PARTY.md'),@('VODKA.md','VODKA.md'))) { Copy-Item -LiteralPath (Join-Path $repo ('vendor\truekeys\'+$pair[0])) -Destination (Join-Path $native $pair[1]) }
+$currentNative=Join-Path $runtime 'truekeys\truekeys.ini'
+if(Test-Path -LiteralPath $currentNative -PathType Leaf) { Copy-Item -LiteralPath $currentNative -Destination (Join-Path $native 'truekeys.ini') }
 $cfg.paths.larpExe=Join-Path $output 'vodka.exe'
 $cfg.paths.dataDir=Join-Path $output 'data'
 $cfg.paths.bindings=Join-Path $output 'bindings.ini'

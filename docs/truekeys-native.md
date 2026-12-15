@@ -35,3 +35,15 @@ Friends extract the entire ZIP into a new runtime folder, select their own game 
 The full scripts/build-release.ps1 build pins the launcher to the compiled shader pack produced by the engine build, including metadata and the guarded NVIDIA variant. Packaging refuses a launcher whose embedded fingerprint does not match the pack, even with -SkipBuild. Missing or modified bundled shaders still fail the integrity check.
 
 A standalone launcher build keeps the official release fingerprint by default. To rebuild only the launcher for an existing source-built pack, explicitly set the build-only VODKA_BUNDLED_SHADER_DIR to the absolute path of that pack before cargo build. Cargo tracks every expected member and refuses an incomplete pack; it does not learn a new fingerprint from installed files at runtime. Use the generated target/shader-replace directory, not a damaged installation, as the build input.
+
+## Measuring input overhead
+
+The separate `tools/5120x2160-profiling` build now includes the narrowed 5K PR and upstream 0.7.4. Controller sessions still select Vodka and native keyboard sessions still initialize only TrueKeys.
+
+Use `scripts/Stage-Input-Profile.ps1 -SourceRuntimeDir <working-runtime> -OutputDir <new-test-folder> -EnginePath <release-vodka.exe>` to create an isolated comparison. It preserves the current TrueKeys ini, copies saves and TV profiles, and records original-file hashes. The three CMD files run Vodka control, TrueKeys control, and timed TrueKeys with the same executable. Repeat TrueKeys control afterward to check scene/thermal drift. Every measurement uses a fresh save copy and a shared test shader cache. Wait for compilation and load the same save before measuring. The controller uses native 5120x2160 DLSS and disables frame generation; GPU timestamp instrumentation is off.
+
+`vodka run ... --input-profile <new.csv>` enables optional wall-time spans for input_frame, input_tick, slow_tick, log_batch, disk_flush and menu_walk. Without this CLI option, spans do not read the clock. Samples are sent through a bounded 4096-item queue; a separate thread writes the CSV and status file. Queue overflow drops diagnostic samples instead of waiting in an input hook. Check droppedSamples before interpreting the capture.
+
+The timed case creates `input-timings.csv`, `input-timings.status.json`, `input-summary.csv` and `INPUT-SUMMARY.txt`. Frame pacing remains in `SUMMARY.txt` and `frame-windows.csv`. Summaries include only samples wholly within a completed phase. Zones nest, so never sum them as total CPU/frame time. Wall-time spans include descheduling and do not measure every TrueKeys hook. Compare untimed/timed TrueKeys runs for capture overhead before attributing a hitch.
+
+Normal process ExitProcess may bypass Rust destructors; the periodic CSV flush can leave an unrecorded tail. The status file then reports complete=false. A truncated capture cannot establish absence of spikes. No performance improvement is claimed by this diagnostic build. Background application logging or other optimizations should follow measured results and a repeated keyboard/mouse/controller regression pass.

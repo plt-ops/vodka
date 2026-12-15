@@ -25,3 +25,10 @@ if([IO.File]::ReadAllText("$source\data\7952987A\settings.ini") -ne $original){t
 $copy=[IO.File]::ReadAllText("$runtime\data\7952987A\settings.ini")
 if($copy -notmatch 'upscaler_mode = native' -or $copy -notmatch 'frame_generation = off'){throw 'Profiling settings incorrect.'}
 Write-Host 'PASS: On/Off controller workflow, quoted game paths, safe timing flags, copied saves, three phases, and report generation; no game launched.'
+foreach($timed in @($false,$true)) {
+ $stubArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $scriptDir 'Test-ControllerStub.ps1'),'-Controller',(Join-Path $scriptDir 'Start-Measurement.ps1'),'-Source',$source,'-Runtime',$runtime,'-Timing','Off','-InputBackend','truekeys','-FreshSaveCopy')
+ if($timed){$stubArgs+='-InputProfiling'}
+ & powershell.exe @stubArgs
+ if($LASTEXITCODE -ne 0){throw 'Input backend controller test failed.'}
+}
+Write-Host 'PASS: native control/timed modes and fresh copied saves; no game launched.'

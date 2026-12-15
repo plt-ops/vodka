@@ -250,6 +250,7 @@ fn frame(base: usize) {
     if !MENU_ON.load(Ordering::Acquire) && !dump {
         return;
     }
+    let _timing = host::profiling::Span::new("menu_walk");
     let now = host::sys::now_ms();
     let (px, py) = (f32::from_bits(PX.load(Ordering::Relaxed)), f32::from_bits(PY.load(Ordering::Relaxed)));
     let mut any = false;

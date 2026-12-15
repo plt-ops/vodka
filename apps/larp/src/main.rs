@@ -10,6 +10,7 @@ mod first_person_fov;
 mod heap_events;
 mod hooks;
 mod inspect;
+mod input_profile;
 mod mips;
 mod mods;
 mod pieces;
@@ -205,6 +206,9 @@ enum Command {
         /// Actually start the title. Without it, stop after binding.
         #[arg(long)]
         execute: bool,
+        /// Capture TrueKeys callback wall times to a new CSV (diagnostic; adds overhead).
+        #[arg(long, value_name = "CSV")]
+        input_profile: Option<PathBuf>,
         /// The console model the title sees (device type, memory).
         #[arg(long, value_enum, default_value_t = Console::SeriesX)]
         console: Console,
@@ -333,11 +337,13 @@ fn main() -> Result<()> {
             unimplemented,
             strict,
             execute,
+            input_profile,
             console,
             stream_budget,
             card_budget,
             title_args,
         } => {
+            let _input_profile = input_profile.as_deref().map(input_profile::Session::start).transpose()?;
             // Mods load before the title is mapped and started, as LarpCity's do.
             if execute {
                 mods::start_ultrawide(exe.parent());

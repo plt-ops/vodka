@@ -3,6 +3,9 @@ param(
     [Parameter(Mandatory=$true)][string]$SourceRuntimeDir,
     [string]$RuntimeDir,
     [ValidateSet('On','Off')][string]$Timing='On',
+    [ValidateSet('vodka','truekeys')][string]$InputBackend='vodka',
+    [switch]$InputProfiling,
+    [switch]$FreshSaveCopy,
     [ValidateRange(1,3600)][int]$StationarySeconds=30,
     [ValidateRange(1,3600)][int]$RouteSeconds=60,
     [ValidateRange(0,60)][int]$CountdownSeconds=10,
@@ -10,6 +13,7 @@ param(
     [switch]$Quiet
 )
 $ErrorActionPreference='Stop'
+if ($InputProfiling -and $InputBackend -ne 'truekeys') { throw 'InputProfiling requires the TrueKeys backend.' }
 $scriptDir=Split-Path -Parent $MyInvocation.MyCommand.Path
 if (!$RuntimeDir) { $RuntimeDir=Join-Path $scriptDir '..\..' }
 $root=(Resolve-Path -LiteralPath $RuntimeDir).Path
@@ -24,8 +28,11 @@ $title=Join-Path $config.paths.gameDir 'game_scarlett_master.exe'
 foreach ($required in @($exe,$title,(Join-Path $root 'D3D12\D3D12Core.dll'),(Join-Path $root 'dlss\nvngx_dlss.dll'),(Join-Path $root 'shader-replace'))) {
     if (!(Test-Path -LiteralPath $required)) { throw "Missing: $required" }
 }
+$id=(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+$InputBackend+'-'+$(if($InputProfiling){'timed'}else{'control'})+'-'+$Timing.ToLowerInvariant()+'-'+[guid]::NewGuid().ToString('N').Substring(0,6)
+$run=Join-Path $root ('measurements\'+$id)
+New-Item -ItemType Directory -Force -Path $run,(Join-Path $root 'cache') | Out-Null
 # Copy saves once into the isolated profile. Never write into the source runtime.
-$data=Join-Path $root 'data'
+$data=if($FreshSaveCopy){Join-Path $run 'data'}else{Join-Path $root 'data'}
 if (!(Test-Path -LiteralPath $data)) {
     if (!(Test-Path -LiteralPath $config.paths.dataDir)) { throw 'Source data folder is missing.' }
     New-Item -ItemType Directory -Force -Path $data | Out-Null
@@ -40,12 +47,9 @@ foreach ($entry in @(@('upscaler','dlss'),@('upscaler_mode','native'),@('frame_g
     if ([regex]::IsMatch($text,$pattern)) { $text=[regex]::Replace($text,$pattern,$line) } else { $text+="`r`n$line`r`n" }
 }
 [IO.File]::WriteAllText($ini,$text,[Text.UTF8Encoding]::new($false))
-$id=(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+$Timing.ToLowerInvariant()+'-'+[guid]::NewGuid().ToString('N').Substring(0,6)
-$run=Join-Path $root ('measurements\'+$id)
-New-Item -ItemType Directory -Force -Path $run,(Join-Path $root 'cache') | Out-Null
 $sha=[Security.Cryptography.SHA256]::Create()
 $hash=[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($exe))).Replace('-','').ToLowerInvariant()
-$state=[ordered]@{schemaVersion=1;status='warming-up';timing=$Timing;createdUtc=[DateTimeOffset]::UtcNow.ToString('o');executableSha256=$hash;sourceRuntime=$source;resolution='5120x2160';upscaler='dlss';mode='native';frameGeneration='off';phases=(New-Object 'System.Collections.Generic.List[object]')}
+$state=[ordered]@{schemaVersion=1;status='warming-up';timing=$Timing;createdUtc=[DateTimeOffset]::UtcNow.ToString('o');executableSha256=$hash;sourceRuntime=$source;inputBackend=$InputBackend;inputProfiling=[bool]$InputProfiling;dataDir=$data;resolution='5120x2160';upscaler='dlss';mode='native';frameGeneration='off';phases=(New-Object 'System.Collections.Generic.List[object]')}
 function Save-State { [IO.File]::WriteAllText((Join-Path $run 'measurement.json'),($state|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false)) }
 function Signal([int]$frequency=900) { if ($Quiet) { return }; try { [Console]::Beep($frequency,250) } catch {} }
 function Wait-Game([int]$seconds) {
@@ -61,6 +65,8 @@ Copy-Item -LiteralPath (Join-Path $source 'launcher-config.json') -Destination (
 $prior=@{}
 foreach ($item in @(Get-ChildItem Env:LARP_*)) { $prior[$item.Name]=$item.Value; Remove-Item -LiteralPath ('Env:'+$item.Name) }
 $oldLog=$env:RUST_LOG
+$env:LARP_INPUT_BACKEND=$InputBackend
+$env:LARP_MNK_BINDINGS=Join-Path $root 'bindings.ini'
 $env:LARP_GAME_DIR=$config.paths.gameDir
 $env:LARP_DATA_DIR=$data
 $env:LARP_CACHE_DIR=Join-Path $root 'cache'
@@ -92,6 +98,7 @@ $env:RUST_LOG='info'
 Push-Location -LiteralPath $root
 try {
     $arguments=@('run',('"'+$title+'"'),'--execute','--console','series-x')
+    if ($InputProfiling) { $arguments+=@('--input-profile',('"'+(Join-Path $run 'input-timings.csv')+'"')) }
     if ($config.launch.streamBudget) { $arguments+=@('--stream-budget',[string]$config.launch.streamBudget) }
     if ($config.launch.cardBudget) { $arguments+=@('--card-budget',[string]$config.launch.cardBudget) }
     $game=Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $run 'stdout.log') -RedirectStandardError (Join-Path $run 'stderr.log')
@@ -138,4 +145,5 @@ try {
 # Keep the console alive so closing it does not terminate an attached game.
 while (!$game.HasExited) { Start-Sleep -Milliseconds 500 }
 New-ProfileSummary -RunDir $run | Out-Null
+if ($InputProfiling) { & (Join-Path $scriptDir 'Summarize-Input.ps1') -RunDir $run }
 exit $game.ExitCode

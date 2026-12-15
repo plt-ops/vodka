@@ -326,6 +326,7 @@ impl File {
     }
 
     pub fn flush(&mut self) {
+        let _timing = crate::profiling::Span::new("disk_flush");
         let f = FLUSH_FILE_BUFFERS.get();
         if f != 0 {
             // SAFETY: FlushFileBuffers(handle).

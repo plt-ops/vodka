@@ -12,7 +12,7 @@ function New-ProfileSummary {
     function Number($text) { [double]::Parse($text, $culture) }
     function Phase($start, $end) {
         foreach ($p in $phases) {
-            if ($start -ge [DateTimeOffset]::Parse($p.startUtc) -and $end -le [DateTimeOffset]::Parse($p.endUtc)) { return $p.name }
+            if ($start -ge ([DateTimeOffset]$p.startUtc) -and $end -le ([DateTimeOffset]$p.endUtc)) { return $p.name }
         }
         return $null
     }
@@ -81,6 +81,7 @@ function New-ProfileSummary {
     $passes.ToArray() | Export-Csv -NoTypeInformation -Encoding UTF8 -LiteralPath (Join-Path $RunDir 'pass-windows.csv')
     $summary = New-Object 'System.Collections.Generic.List[string]'
     $summary.Add('VODKA 5120x2160 measurement: '+$manifest.timing)
+    if ($manifest.PSObject.Properties.Name -contains 'inputBackend') { $summary.Add('Input backend: '+$manifest.inputBackend) }
     if ($manifest.PSObject.Properties.Name -contains 'status') { $summary.Add('Status: '+$manifest.status) }
     $summary.Add('')
     foreach ($phase in $phases) {

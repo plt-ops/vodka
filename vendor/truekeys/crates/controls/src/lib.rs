@@ -147,6 +147,7 @@ mod game {
             let _ = write!(self.buf, "{:>8}.{:03} {}\n", t / 1000, t % 1000, s);
         }
         fn flush(&mut self) {
+            let _timing = host::profiling::Span::new("log_batch");
             if self.buf.is_empty() {
                 return;
             }
@@ -573,6 +574,7 @@ mod game {
     /// Called by the pad-update hook once per game frame.
     fn on_frame() {
         CONTROLS.try_with(|k| {
+            let _timing = host::profiling::Span::new("input_frame");
             k.frame_steps += 1;
             k.last_frame_step = sys::now_ms();
             tick(k);
@@ -965,6 +967,7 @@ mod game {
     /// The slow work (settings reload, caught mappings, scans, reports), a few times a second.
     /// `fov`: the gameplay camera's field of view (0 = unknown).
     fn slow_tick(fov: f32, k: &mut Controls) {
+        let _timing = host::profiling::Span::new("slow_tick");
         let now = sys::now_ms();
         // Mappings outside the action table, caught as the game walks them (srclookup), rebound to
         // the native key of the action they stand in for, as every action mapping is:
@@ -1658,6 +1661,7 @@ mod game {
 
     /// The per-frame step: keys, state, actions, mouse.
     fn tick(k: &mut Controls) {
+        let _timing = host::profiling::Span::new("input_tick");
         let base = host::hooks::game_base();
         if base == 0 {
             return;
