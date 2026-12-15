@@ -298,8 +298,8 @@ if ($SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "pnpm failed to start ('$($pnpm -join ' ') --version')." }
 
     # Fail on dependency or UI errors before spending minutes linking the runtime.
-    Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs install --frozen-lockfile }
-    Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs run build }
+    Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0'; CI = 'true' } { & $pnpm[0] @pnpmArgs install --frozen-lockfile }
+    Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0'; CI = 'true' } { & $pnpm[0] @pnpmArgs run build }
 
     # vodka.exe: fat LTO and one codegen unit, as the published builds are.
     Invoke-Build $repo @{
