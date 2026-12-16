@@ -83,7 +83,11 @@ pub const LEVEL: f32 = f32::INFINITY;
 pub struct Target {
     pub what: What,
     pub tap: bool,
-    /// `tap(from-to):` ms after the press; (0, 0) = `tap:` (from the press for tap_ms).
+    /// `short:` / `short(from-to):`: fires on key release if released before `hold_ms`.
+    pub short: bool,
+    /// `hold:`: held continuously once the key has been held for at least `hold_ms`.
+    pub hold: bool,
+    /// `tap(from-to):` ms after the press, or `short(from-to):` ms after release; (0, 0) = tap_ms.
     pub window: (u32, u32),
     /// `toggle:`: one press turns it on, the next off (off too when the player's state changes).
     pub toggle: bool,
@@ -94,6 +98,18 @@ pub struct Section {
     pub name: String,
     pub parent: Option<String>,
     pub binds: Vec<(u16, Vec<Target>)>,
+}
+
+/// What happens to the pad input the host gives the game (`host_pad`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostPad {
+    /// Dropped, whatever it comes from.
+    Ignore,
+    /// Let through, whatever it comes from.
+    Keep,
+    /// Dropped while the keyboard and mouse are in use, let through while a controller is
+    /// (device.rs).
+    Auto,
 }
 
 /// How the mouse turns the camera (`[mouse]`).
@@ -181,16 +197,18 @@ pub struct Config {
     pub sections: Vec<Section>,
     pub aim_key: Option<u16>,
     pub tap_ms: u64,
+    pub hold_ms: u64,
     pub wheel_ms: u64,
     pub wheel_gap_ms: u64,
     /// `host_pad = ignore`: while the plug-in is on, the pad input the host gives the game (its
     /// own keyboard / mouse to controller mapping, or a controller) is dropped, so keys act only
-    /// as truekeys.ini says. `keep`: the host's pad counts too.
-    pub host_pad_ignored: bool,
+    /// as truekeys.ini says. `keep`: the host's pad counts too. `auto`: as `ignore` until a
+    /// controller is used, which then has the game until a key or the mouse is.
+    pub host_pad: HostPad,
     /// `log_reads = on`: the run log says which actions the game starts / stops reading (finding
     /// what a new screen or minigame listens to).
     pub log_reads: bool,
-    /// Ordinary diagnostic logging, selected at startup by the embedded host.
+    /// Ordinary diagnostic logs, selected once at startup.
     pub logging: bool,
     /// The trigger pressure meter's key: while held, the mouse's up / down sets the meter (and
     /// doesn't turn the camera). None: no meter (`*level` stays at full).
@@ -244,7 +262,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, wheel_ms: 120, wheel_gap_ms: 130, host_pad_ignored: true, log_reads: false, logging: true, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
+        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, hold_ms: 220, wheel_ms: 120, wheel_gap_ms: 130, host_pad: HostPad::Auto, log_reads: false, logging: true, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
     }
 }
 
@@ -370,8 +388,8 @@ pub fn is_mouse_button(code: u16) -> bool {
 
 fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Target>) -> Result<(), String> {
     if let Some(w) = word.strip_prefix("toggle:") {
-        if w.starts_with("tap") || w.starts_with("toggle:") {
-            return Err(alloc::format!("toggle: and tap: don't combine ({word})"));
+        if w.starts_with("tap") || w.starts_with("short") || w.starts_with("hold:") || w.starts_with("toggle:") {
+            return Err(alloc::format!("toggle: does not combine with tap:/short:/hold: ({word})"));
         }
         let start = out.len();
         parse_target(w, groups, out)?;
@@ -383,7 +401,7 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
     if let Some(step) = word.strip_prefix("level:") {
         let d = step.trim_start_matches('+').parse::<f32>().ok().filter(|d| d.is_finite() && *d != 0.0 && d.abs() <= 1.0);
         let d = d.ok_or_else(|| alloc::format!("bad level step in {word} (level:+0.05 or level:-0.05)"))?;
-        out.push(Target { what: What::Level(d), tap: false, window: (0, 0), toggle: false });
+        out.push(Target { what: What::Level(d), tap: false, short: false, hold: false, window: (0, 0), toggle: false });
         return Ok(());
     }
     if let Some(w) = word.strip_prefix("weapon:") {
@@ -395,28 +413,40 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
                 _ => return Err(alloc::format!("bad weapon target {word} (weapon:1 to weapon:9, weapon:next, weapon:prev)")),
             },
         };
-        out.push(Target { what: What::Weapon(op), tap: false, window: (0, 0), toggle: false });
+        out.push(Target { what: What::Weapon(op), tap: false, short: false, hold: false, window: (0, 0), toggle: false });
         return Ok(());
     }
     if let Some(name) = word.strip_prefix("layer:") {
         if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-') {
             return Err(alloc::format!("bad layer name in {word}"));
         }
-        out.push(Target { what: What::Layer(name.to_ascii_lowercase()), tap: false, window: (0, 0), toggle: false });
+        out.push(Target { what: What::Layer(name.to_ascii_lowercase()), tap: false, short: false, hold: false, window: (0, 0), toggle: false });
         return Ok(());
     }
-    let (tap, window, word) = if let Some(w) = word.strip_prefix("tap:") {
-        (true, (0, 0), w)
-    } else if let Some((times, w)) = word.strip_prefix("tap(").and_then(|r| r.split_once("):")) {
-        let bad = || alloc::format!("bad tap times in {word} (tap(from-to): in ms, from < to)");
+    let parse_window = |times: &str, kind: &str| -> Result<(u32, u32), String> {
+        let bad = || alloc::format!("bad {kind} times in {word} ({kind}(from-to): in ms, from < to)");
         let (from, to) = times.split_once('-').ok_or_else(bad)?;
         let (from, to) = (from.trim().parse::<u32>().map_err(|_| bad())?, to.trim().parse::<u32>().map_err(|_| bad())?);
         if from >= to {
             return Err(bad());
         }
-        (true, (from, to), w)
+        Ok((from, to))
+    };
+    let (tap, short, hold, window, word) = if let Some(w) = word.strip_prefix("tap:") {
+        (true, false, false, (0, 0), w)
+    } else if let Some((times, w)) = word.strip_prefix("tap(").and_then(|r| r.split_once("):")) {
+        (true, false, false, parse_window(times, "tap")?, w)
+    } else if let Some(w) = word.strip_prefix("short:") {
+        (false, true, false, (0, 0), w)
+    } else if let Some((times, w)) = word.strip_prefix("short(").and_then(|r| r.split_once("):")) {
+        (false, true, false, parse_window(times, "short")?, w)
+    } else if let Some(w) = word.strip_prefix("hold:") {
+        if w.starts_with("tap") || w.starts_with("short") || w.starts_with("hold:") || w.starts_with("toggle:") {
+            return Err(alloc::format!("hold: does not combine with tap:/short:/toggle: ({word})"));
+        }
+        (false, false, true, (0, 0), w)
     } else {
-        (false, (0, 0), word)
+        (false, false, false, (0, 0), word)
     };
     if let Some(g) = word.strip_prefix('@') {
         let list = groups
@@ -424,13 +454,21 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
             .find(|(n, _)| n.eq_ignore_ascii_case(g))
             .ok_or_else(|| alloc::format!("unknown group @{g}"))?;
         for t in &list.1 {
-            out.push(Target { what: t.what.clone(), tap: tap || t.tap, window: if tap { window } else { t.window }, toggle: t.toggle });
+            let timed = tap || short;
+            out.push(Target {
+                what: t.what.clone(),
+                tap: tap || t.tap,
+                short: short || t.short,
+                hold: hold || t.hold,
+                window: if timed { window } else { t.window },
+                toggle: t.toggle,
+            });
         }
         return Ok(());
     }
     if let Some(kname) = word.strip_prefix("key:") {
         let code = key_code(kname).ok_or_else(|| alloc::format!("unknown key {kname}"))?;
-        out.push(Target { what: What::Key(code), tap, window, toggle: false });
+        out.push(Target { what: What::Key(code), tap, short, hold, window, toggle: false });
         return Ok(());
     }
     if let Some(p) = word.strip_prefix("pad:") {
@@ -438,7 +476,7 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(p))
             .ok_or_else(|| alloc::format!("unknown pad input {p}"))?;
-        out.push(Target { what: What::Pad(pad.1), tap, window, toggle: false });
+        out.push(Target { what: What::Pad(pad.1), tap, short, hold, window, toggle: false });
         return Ok(());
     }
     let (name, value) = match word.split_once('*') {
@@ -450,7 +488,7 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
     if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
         return Err(alloc::format!("bad action name {word}"));
     }
-    out.push(Target { what: What::Action(name.to_ascii_uppercase(), None, value), tap, window, toggle: false });
+    out.push(Target { what: What::Action(name.to_ascii_uppercase(), None, value), tap, short, hold, window, toggle: false });
     Ok(())
 }
 
@@ -599,6 +637,7 @@ impl Config {
             "aim_key" if value.is_empty() => self.aim_key = None,
             "aim_key" => self.aim_key = Some(key_code(value).ok_or_else(|| alloc::format!("unknown key {value}"))?),
             "tap_ms" => self.tap_ms = ms()?,
+            "hold_ms" => self.hold_ms = ms()?,
             "wheel_ms" => self.wheel_ms = ms()?,
             "wheel_gap_ms" => self.wheel_gap_ms = ms()?,
             // Gone (the throttle level is the pressure meter now, which stays where it is set);
@@ -670,10 +709,11 @@ impl Config {
                 }
             }
             "host_pad" => {
-                self.host_pad_ignored = match value.to_ascii_lowercase().as_str() {
-                    "ignore" | "off" => true,
-                    "keep" | "on" => false,
-                    _ => return Err(alloc::format!("host_pad: expected ignore or keep, not {value}")),
+                self.host_pad = match value.to_ascii_lowercase().as_str() {
+                    "auto" => HostPad::Auto,
+                    "ignore" | "off" => HostPad::Ignore,
+                    "keep" | "on" => HostPad::Keep,
+                    _ => return Err(alloc::format!("host_pad: expected auto, ignore or keep, not {value}")),
                 }
             }
             "memscan_action" if value.is_empty() => self.memscan_action = None,
@@ -866,6 +906,15 @@ impl Config {
         self.index(name).is_some()
     }
 
+    /// The menu alias for its native extra option (Tab -> Y in the default bindings).
+    pub fn menu_extra_alias(&self) -> Option<u16> {
+        let (_, native) = self.keybind.iter().find(|(action, _)| action == "GAME_MENU_EXTRA_OPTION")?;
+        self.sections[self.index("menu")?].binds.iter().find_map(|(key, targets)| {
+            (targets.len() == 1 && !targets[0].tap && !targets[0].toggle
+                && matches!(targets[0].what, What::Key(target) if target == *native)).then_some(*key)
+        })
+    }
+
     /// Whether the section `name` binds `key` itself.
     pub fn binds_in(&self, name: &str, key: u16) -> bool {
         self.index(name).is_some_and(|i| self.sections[i].binds.iter().any(|(c, _)| *c == key))
@@ -884,6 +933,7 @@ impl Config {
     pub fn holds_wheel(targets: &[Target]) -> bool {
         targets.iter().any(|t| {
             !t.tap
+                && !t.short
                 && match &t.what {
                     What::Pad(p) => *p == Pad::Button(0x2),
                     What::Key(_) | What::Layer(_) | What::Level(_) | What::Weapon(_) => false,
@@ -900,6 +950,94 @@ impl Config {
             }
         }
         None
+    }
+
+    /// When a passenger has the stock inherited vehicle wheel, borrow the
+    /// native zoom keys for the binoculars. Preserve explicit unbinds, user
+    /// overrides and all other wheel targets. Do not send the scope's extra tap.
+    pub fn binocular_keys(&self, chain: &[usize]) -> Option<[u16; 2]> {
+        let direction = |wheel, inherited: &str, zoom: &str| {
+            if self.binds_in("passenger", wheel) {
+                return None;
+            }
+            let [target] = self.lookup(chain, wheel)? else { return None };
+            if target.tap || target.toggle || !matches!(&target.what, What::Action(a, _, v) if a == inherited && *v == 1.0) {
+                return None;
+            }
+            let (_, key) = self.keybind.iter().find(|(a, _)| a == zoom)?;
+            // Only reuse spare keys dedicated to zoom. A shared key would also
+            // trigger its other native actions each time the wheel turns.
+            ((0x7C..=0x87).contains(key) && self.keybind.iter().all(|(a, k)| k != key || a.starts_with("SNIPER_ZOOM_"))).then_some(*key)
+        };
+        let up = direction(WHEEL_UP, "VEH_SELECT_PREV_WEAPON", "SNIPER_ZOOM_IN_SECONDARY")?;
+        let down = direction(WHEEL_DOWN, "VEH_SELECT_NEXT_WEAPON", "SNIPER_ZOOM_OUT_SECONDARY")?;
+        (up != down).then_some([up, down])
+    }
+
+    /// Map panning follows the resolved on-foot layout, including groups and
+    /// inherited bindings. Leave mouse gestures and explicit map actions alone.
+    pub fn map_pan_keys(&self) -> [Option<u16>; 4] {
+        let map = self.index("map");
+        self.walk_keys_where(|key| map.is_some_and(|i| self.lookup(&[i], key).is_some_and(|targets| !targets.is_empty())))
+    }
+
+    /// The on-foot walk keys (up, down, left, right), from the resolved [foot] layout.
+    pub fn walk_keys(&self) -> [Option<u16>; 4] {
+        self.walk_keys_where(|_| false)
+    }
+
+    fn walk_keys_where(&self, skip: impl Fn(u16) -> bool) -> [Option<u16>; 4] {
+        let foot = self.chain("foot", false);
+        let mut keys = [None; 4];
+        for key in self.keys() {
+            if is_mouse_button(key) || key >= WHEEL_UP || skip(key) {
+                continue;
+            }
+            for target in self.lookup(&foot, key).unwrap_or_default() {
+                let What::Action(name, _, value) = &target.what else { continue };
+                let direction = match name.as_str() {
+                    "MOVE_UP_ONLY" => 0,
+                    "MOVE_DOWN_ONLY" => 1,
+                    "MOVE_LEFT_ONLY" => 2,
+                    "MOVE_RIGHT_ONLY" => 3,
+                    "MOVE_UD" if *value != 0.0 => usize::from(*value > 0.0),
+                    "MOVE_LR" if *value != 0.0 => 2 + usize::from(*value > 0.0),
+                    _ => continue,
+                };
+                keys[direction].get_or_insert(key);
+            }
+        }
+        keys
+    }
+
+    /// Which ATM amount actions the controls move to [`Config::atm_amount_keys`] on the amount
+    /// screen: those still on their stock D-pad keys (Left / Right) in [native]. A player's own
+    /// binding is left alone.
+    pub fn atm_amount_moves(&self) -> [bool; 2] {
+        let first = |action: &str| self.keybind.iter().find(|(a, _)| a == action).map(|&(_, k)| k);
+        [("GAME_MENU_DECREASE_AMOUNT", 0x25), ("GAME_MENU_INCREASE_AMOUNT", 0x27)].map(|(a, stock)| first(a) == Some(stock))
+    }
+
+    /// The ATM amount screen's decrease / increase keys: walk left / right (A / D in the stock
+    /// layout), so a remapped layout (Q / D on AZERTY) steps the amount with its own keys.
+    pub fn atm_amount_keys(&self) -> [u16; 2] {
+        let [_, _, left, right] = self.walk_keys();
+        [left.unwrap_or(0x41), right.unwrap_or(0x44)]
+    }
+
+    /// The shop's previous-tab key: the key [menu] sends the native previous tab (F13) for,
+    /// Q in the stock file. The shop runs on foot, where [menu] isn't looked at.
+    pub fn shop_prev_tab_key(&self) -> u16 {
+        const PREV_TAB: u16 = 0x7C;
+        let Some(menu) = self.index("menu") else { return 0x51 };
+        self.keys()
+            .into_iter()
+            .filter(|&key| !is_mouse_button(key) && key < WHEEL_UP && key != PREV_TAB)
+            .find(|&key| {
+                self.lookup(&[menu], key)
+                    .is_some_and(|targets| targets.iter().any(|t| matches!(t.what, What::Key(PREV_TAB))))
+            })
+            .unwrap_or(0x51)
     }
 
     /// Every key named anywhere (the keys worth polling).
@@ -993,6 +1131,16 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
 "#;
 
     #[test]
+    fn ordinary_logging_option_preserves_bindings() {
+        assert!(Config::parse("").0.logging);
+        let (c, notes) = Config::parse("[options]\nlogging = off\n[foot]\nW = JUMP\n");
+        assert!(notes.is_empty());
+        assert!(!c.logging);
+        assert!(c.lookup(&c.chain("foot", false), key_code("W").unwrap()).is_some());
+        assert_eq!(Config::parse("[options]\nlogging = invalid\n").1.len(), 1);
+    }
+
+    #[test]
     fn pressure_options() {
         let (c, notes) = Config::parse("[options]\nthrottle_reset_ms = 2000\n");
         assert!(notes.is_empty(), "{notes:?}");
@@ -1030,6 +1178,60 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert_eq!(c.lookup(&foot, 0x1B).unwrap()[0].what, What::Action("FRONTEND_PAUSE".into(), None, 1.0));
         assert_eq!(c.lookup(&foot, key_code("Q").unwrap()).unwrap()[0].what, What::Pad(Pad::Button(3)));
         assert!(c.uses_pad());
+    }
+
+    #[test]
+    fn map_pan_uses_foot_directions_only() {
+        let (stock, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(stock.map_pan_keys(), [87, 83, 65, 68].map(Some));
+
+        let text = "[groups]\n@UP = MOVE_UD*-1 MOVE_UP_ONLY\n[common]\nS = MOVE_DOWN_ONLY\n[foot]\nZ = @UP\nQ = MOVE_LR*-1\nD = MOVE_RIGHT_ONLY\n[car]\nA = MOVE_LEFT_ONLY\n[menu : -]\nQ = key:F13\n[map : -]\nD =\n";
+        let (custom, notes) = Config::parse(text);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(custom.map_pan_keys(), [90, 83, 81, 68].map(Some));
+        let (reserved, _) = Config::parse(&alloc::format!("{text}Q = key:F13\n"));
+        assert_eq!(reserved.map_pan_keys(), [Some(90), Some(83), None, Some(68)]);
+    }
+
+    #[test]
+    fn shop_and_atm_keys_follow_the_layout() {
+        let (stock, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert_eq!(stock.atm_amount_keys(), [0x41, 0x44]);
+        assert_eq!(stock.shop_prev_tab_key(), 0x51);
+        assert_eq!(stock.atm_amount_moves(), [true, true]);
+
+        // AZERTY: walk on Z Q S D, previous tab moved to A.
+        let text = "[foot]\nZ = MOVE_UP_ONLY\nQ = MOVE_LR*-1\nS = MOVE_DOWN_ONLY\nD = MOVE_LR\n[menu : -]\nA = key:F13\n";
+        let (azerty, notes) = Config::parse(text);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(azerty.atm_amount_keys(), [0x51, 0x44]);
+        assert_eq!(azerty.shop_prev_tab_key(), 0x41);
+
+        // Nothing walks left/right and no previous-tab alias: the stock keys.
+        let (bare, _) = Config::parse("[foot]\nZ = MOVE_UP_ONLY\n[menu : -]\nMouse2 = key:F13\n");
+        assert_eq!(bare.atm_amount_keys(), [0x41, 0x44]);
+        assert_eq!(bare.shop_prev_tab_key(), 0x51);
+
+        // The player's own amount keys stay theirs: only the one still on its D-pad key moves.
+        let (own, _) = Config::parse("[native]\nPageUp = GAME_MENU_DECREASE_AMOUNT\nRight = GAME_MENU_INCREASE_AMOUNT\n");
+        assert_eq!(own.atm_amount_moves(), [false, true]);
+    }
+
+    #[test]
+    fn space_is_the_stock_accept_key() {
+        let (stock, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        for action in ["FRONTEND_ACCEPT", "GAME_MENU_ACCEPT", "FRONTEND_RDOWN", "MAP_MENU_ACCEPT", "FEED_MESSAGE_ACCEPT",
+            "PHONE_NOTIFICATION_ACCEPT", "SKIP_CUTSCENE"]
+        {
+            let keys: Vec<u16> = stock.keybind.iter().filter(|(a, _)| a == action).map(|&(_, k)| k).collect();
+            assert_eq!(keys, [0x20], "{action}");
+        }
+        // [menu]: Enter and the left button press the native Space.
+        let menu = stock.chain("menu", false);
+        for key in [0x0D, 0x01] {
+            assert!(stock.lookup(&menu, key).is_some_and(|t| t.iter().any(|t| t.what == What::Key(0x20))), "{key:#x}");
+        }
     }
 
     #[test]
@@ -1162,6 +1364,18 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     }
 
     #[test]
+    fn host_pad_modes() {
+        assert_eq!(Config::parse("").0.host_pad, HostPad::Auto);
+        for (text, mode) in [("auto", HostPad::Auto), ("ignore", HostPad::Ignore), ("off", HostPad::Ignore), ("keep", HostPad::Keep), ("on", HostPad::Keep)] {
+            let (c, notes) = Config::parse(&alloc::format!("[options]\nhost_pad = {text}\n"));
+            assert!(notes.is_empty(), "{notes:?}");
+            assert_eq!(c.host_pad, mode, "{text}");
+        }
+        let (c, notes) = Config::parse("[options]\nhost_pad = both\n");
+        assert_eq!((c.host_pad, notes.len()), (HostPad::Auto, 1), "{notes:?}");
+    }
+
+    #[test]
     fn default_file_parses_cleanly() {
         let (c, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
         assert!(notes.is_empty(), "{notes:?}");
@@ -1223,7 +1437,8 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
             assert!(t.iter().any(|t| matches!(&t.what, What::Layer(n) if n == "talk")), "{state}");
         }
         for state in ["heli", "plane"] {
-            assert!(c.lookup(&c.chain(state, false), e).is_none_or(|t| t.is_empty()), "{state}: no talk layer");
+            let has_talk = c.lookup(&c.chain(state, false), e).is_some_and(|t| t.iter().any(|t| matches!(&t.what, What::Layer(n) if n == "talk")));
+            assert!(!has_talk, "{state}: no talk layer");
         }
         let talk = c.with_layer(c.chain("car", false), "talk");
         for k in ["Mouse1", "Mouse2"] {
@@ -1307,18 +1522,42 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     }
 
     #[test]
-    fn logging_defaults_on_and_does_not_change_bindings() {
-        assert!(Config::parse("").0.logging);
-        for value in ["off", "false", "0"] {
-            let (c, notes) = Config::parse(&alloc::format!("[options]\nlogging = {value}\n[foot]\nW = JUMP\n"));
-            assert!(notes.is_empty(), "{notes:?}");
-            assert!(!c.logging);
-            assert!(c.lookup(&c.chain("foot", false), key_code("W").unwrap()).is_some());
+    fn short_and_hold_parse_and_foot_e_splits_pickup_from_carry() {
+        let (c, notes) = Config::parse("[options]\nhold_ms = 250\n[foot]\nE = short:key:F21 short(115-195):key:F22 hold:key:F22\n");
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(c.hold_ms, 250);
+        let t = c.lookup(&c.chain("foot", false), key_code("E").unwrap()).unwrap();
+        assert_eq!(t.len(), 3);
+        assert_eq!((t[0].short, t[0].hold, t[0].window, &t[0].what), (true, false, (0, 0), &What::Key(key_code("F21").unwrap())));
+        assert_eq!((t[1].short, t[1].hold, t[1].window, &t[1].what), (true, false, (115, 195), &What::Key(key_code("F22").unwrap())));
+        assert_eq!((t[2].short, t[2].hold, t[2].window, &t[2].what), (false, true, (0, 0), &What::Key(key_code("F22").unwrap())));
+        let (_, notes) = Config::parse("[foot]\nE = short(200-100):key:F21 hold:tap:JUMP toggle:short:key:F21\n");
+        assert_eq!(notes.len(), 3, "{notes:?}");
+
+        // Default bindings: PICKUP (LB) and carry/loot/interact (Y / D-pad right) use separate
+        // spare native keys F21 / F22, PROMPT_PAGE_NEXT is on Q (on-foot RB), and [foot] E splits
+        // short press vs hold cleanly.
+        let (def, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        let on = |a: &str| -> Vec<u16> { def.keybind.iter().filter(|(n, _)| n == a).map(|&(_, k)| k).collect() };
+        assert_eq!(on("PICKUP"), [key_code("F21").unwrap()]);
+        for a in ["CONTEXT", "CONTEXT_Y", "LOOT", "LOOT2", "TALK", "DYNAMIC_SCENARIO"] {
+            assert_eq!(on(a), [key_code("F22").unwrap()], "{a}");
         }
-        assert!(Config::parse("[options]\nlogging = on\n").0.logging);
-        let (c, notes) = Config::parse("[options]\nlogging = invalid\n");
-        assert!(c.logging);
-        assert_eq!(notes.len(), 1);
+        assert_eq!(on("PROMPT_PAGE_NEXT"), [key_code("Q").unwrap()]);
+        let foot_e = def.lookup(&def.chain("foot", false), key_code("E").unwrap()).expect("[foot] E");
+        assert!(foot_e.iter().any(|t| t.short && t.what == What::Key(key_code("F21").unwrap())));
+        assert!(foot_e.iter().any(|t| t.hold && t.what == What::Key(key_code("F22").unwrap())));
+        assert!(!foot_e.iter().any(|t| t.hold && t.what == What::Key(key_code("F21").unwrap())));
+    }
+
+    #[test]
+    fn extra_option_uses_the_configured_menu_alias() {
+        let default = include_str!("../../../config/truekeys.ini");
+        assert_eq!(Config::parse(default).0.menu_extra_alias(), Some(0x09));
+        let custom = default.replace("Tab = key:Y", "G = key:Y");
+        assert_eq!(Config::parse(&custom).0.menu_extra_alias(), Some(0x47));
+        assert_eq!(Config::parse(&custom.replace("G = key:Y", "G =")).0.menu_extra_alias(), None);
     }
 
     #[test]

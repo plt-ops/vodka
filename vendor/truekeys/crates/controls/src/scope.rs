@@ -10,6 +10,23 @@ pub fn is_zoom(action: &str) -> bool {
     action.starts_with("SNIPER_ZOOM_")
 }
 
+// The helicopter observation sequence keeps the passenger bindings. Its
+// binoculars read both secondary zoom controls and TAG_TARGET together.
+const ZOOM_IN: usize = 0x052;
+const ZOOM_OUT: usize = 0x053;
+const TAG_TARGET: usize = 0x055;
+
+pub fn watches_action(id: usize) -> bool {
+    matches!(id, ZOOM_IN | ZOOM_OUT | TAG_TARGET)
+}
+
+pub fn binocular_keys(cfg: &crate::config::Config, chain: &[usize], read: impl Fn(usize, u32) -> bool) -> Option<[u16; 2]> {
+    if ![ZOOM_IN, ZOOM_OUT, TAG_TARGET].into_iter().all(|id| read(id, 5)) {
+        return None;
+    }
+    cfg.binocular_keys(chain)
+}
+
 /// Which way the zoom runs, and until when (ms).
 #[derive(Clone, Copy, Default)]
 pub struct Zoom {
@@ -82,5 +99,35 @@ mod tests {
         z.delay(100);
         assert_eq!(z.step(1219, 0, 120), Some(true));
         assert_eq!(z.step(1220, 0, 120), None);
+    }
+
+    #[test]
+    fn passenger_binoculars_require_both_zoom_reads_and_tagging() {
+        let (cfg, _) = crate::config::Config::parse(include_str!("../../../config/truekeys.ini"));
+        let chain = cfg.chain("passenger", false);
+        assert_eq!(binocular_keys(&cfg, &chain, |id, _| watches_action(id)), Some([0x80, 0x81]));
+        for missing in [ZOOM_IN, ZOOM_OUT, TAG_TARGET] {
+            assert_eq!(binocular_keys(&cfg, &chain, |id, _| id != missing), None);
+        }
+    }
+
+    #[test]
+    fn passenger_binoculars_keep_custom_wheels_and_follow_spare_keys() {
+        let text = "[native]\nF15 = SNIPER_ZOOM_IN_SECONDARY\nF16 = SNIPER_ZOOM_OUT_SECONDARY\n[vehicle]\nWheelUp = VEH_SELECT_PREV_WEAPON\nWheelDown = VEH_SELECT_NEXT_WEAPON\n[passenger : vehicle]\n";
+        let keys = |s: &str| {
+            let (cfg, notes) = crate::config::Config::parse(s);
+            assert!(notes.is_empty(), "{notes:?}");
+            binocular_keys(&cfg, &cfg.chain("passenger", false), |_, _| true)
+        };
+        assert_eq!(keys(text), Some([0x7E, 0x7F]));
+        for line in ["WheelUp =\n", "WheelDown = key:F18\n", "WheelUp = VEH_SELECT_PREV_WEAPON\n"] {
+            assert_eq!(keys(&alloc::format!("{text}{line}")), None);
+        }
+        for changed in ["tap:VEH_SELECT_PREV_WEAPON", "VEH_SELECT_PREV_WEAPON JUMP", "JUMP"] {
+            assert_eq!(keys(&text.replace("VEH_SELECT_PREV_WEAPON", changed)), None);
+        }
+        assert_eq!(keys(&text.replace("F16", "F15")), None);
+        assert_eq!(keys(&text.replace("F15", "Z")), None);
+        assert_eq!(keys(&text.replace("IN_SECONDARY", "IN_SECONDARY JUMP")), None);
     }
 }

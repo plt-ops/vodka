@@ -5,18 +5,13 @@
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
+use crate::win;
+
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
-/// Select ordinary logging before the embedded runtime starts. Restart to change it.
-pub fn set_enabled(enabled: bool) {
-    ENABLED.store(enabled, Ordering::Relaxed);
-}
-
-pub fn enabled() -> bool {
-    ENABLED.load(Ordering::Relaxed)
-}
-
-use crate::win;
+/// Select before runtime startup; change requires restarting the game.
+pub fn set_enabled(enabled: bool) { ENABLED.store(enabled, Ordering::Relaxed); }
+pub fn enabled() -> bool { ENABLED.load(Ordering::Relaxed) }
 
 static HANDLE: AtomicUsize = AtomicUsize::new(usize::MAX);
 static T0: AtomicU64 = AtomicU64::new(0);

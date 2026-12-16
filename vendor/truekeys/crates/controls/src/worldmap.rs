@@ -1,4 +1,4 @@
-//! The world map with keyboard and mouse, natively: the mouse moves the map's own cursor, W A S D
+//! The world map with keyboard and mouse, natively: the mouse moves the map's own cursor, movement keys
 //! and a left-button drag pan the map, the wheel zooms about the cursor; through the map's own
 //! functions on the map's own thread. No pad input.
 //!
@@ -444,6 +444,13 @@ unsafe fn stop_easing(camera: usize) {
     }
 }
 
+/// Consume a map pan before the menu aliases see it (e.g. Q for the previous tab).
+pub fn take_pan(held: &mut alloc::vec::Vec<u16>, keys: [Option<u16>; 4]) -> (i32, i32) {
+    let [up, down, left, right] = keys.map(|key| i32::from(key.is_some_and(|k| held.contains(&k))));
+    held.retain(|key| !keys.contains(&Some(*key)));
+    (right - left, down - up)
+}
+
 /// Keyboard pan begins at a quarter of full speed and reaches it after 150 ms.
 pub fn keyboard_pan_step(x: i32, y: i32, elapsed_ms: u64, dt_ms: u64, speed: f32) -> (f32, f32) {
     let ramp = (elapsed_ms as f32 / 150.0).clamp(0.0, 1.0);
@@ -455,6 +462,18 @@ pub fn keyboard_pan_step(x: i32, y: i32, elapsed_ms: u64, dt_ms: u64, speed: f32
 #[cfg(test)]
 mod tests {
     use super::world_delta;
+
+    #[test]
+    fn remapped_pan_consumes_only_its_own_keys() {
+        let zqsd = [90, 83, 81, 68].map(Some);
+        let mut held = alloc::vec![90, 81, 87, 65, 1];
+        assert_eq!(super::take_pan(&mut held, zqsd), (-1, -1));
+        assert_eq!(held, [87, 65, 1]);
+        assert_eq!(super::take_pan(&mut held, zqsd), (0, 0));
+        held.extend([81, 68]);
+        assert_eq!(super::take_pan(&mut held, zqsd), (0, 0));
+        assert_eq!(held, [87, 65, 1]);
+    }
 
     #[test]
     fn map_zoom_eases_a_notch_in_over_a_few_frames() {

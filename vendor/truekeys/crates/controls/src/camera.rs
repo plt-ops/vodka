@@ -339,8 +339,17 @@ pub fn on_raw_input(lparam: isize) {
 pub fn add_counts(dx: i32, dy: i32) {
     RAW_DELTA.add(dx, dy);
     if dx != 0 || dy != 0 {
+        MOVED.fetch_add(dx.unsigned_abs().saturating_add(dy.unsigned_abs()), Ordering::Relaxed);
         note_mouse_move();
     }
+}
+
+/// How far the mouse moved (counts, both ways added up) since the step last asked, whoever took
+/// the counts themselves: tells the step that the mouse is in use (device.rs).
+static MOVED: AtomicU32 = AtomicU32::new(0);
+
+pub fn take_moved() -> u32 {
+    MOVED.swap(0, Ordering::Relaxed)
 }
 
 /// Mouse counts since the last call.
@@ -625,7 +634,7 @@ const AUTO_CENTER_IDLE_US: u64 = 1_500_000;
 
 /// `[mouse] vehicle_auto_center` as the step sets it: 0 on (the game's), 1 off, 2 auto.
 pub static AUTO_CENTER_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
-/// Set by the step: the plug-in is on and the player sits in a vehicle.
+/// Set by the step: the keyboard and mouse are in use and the player sits in a vehicle.
 pub static IN_VEHICLE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// When the mouse last moved (us; set in [`on_raw_input`]).
 static LAST_MOVE_US: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);

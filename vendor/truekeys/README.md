@@ -129,9 +129,10 @@ The runtime uses fixed code addresses of this build. The installer refuses any o
   whiplash do) and delivers raw mouse input (`WM_INPUT`) to the game's window; or
   [PengVIn](#pengvin).
 
-Nothing about the host needs changing. While truekeys is on it ignores the controller input the
-host makes from your keyboard and mouse (`host_pad = ignore` in `truekeys.ini`), so keys only do
-what `truekeys.ini` says.
+Nothing about the host needs changing. truekeys ignores the controller input the host makes from
+your keyboard and mouse, so keys only do what `truekeys.ini` says. A controller still works: use
+it and it has the game until you touch the keyboard or mouse again (`host_pad = auto` in
+`truekeys.ini`, see [Using it](#using-it)).
 
 ## Build
 
@@ -179,6 +180,20 @@ these copies on Uninstall.
   held or toggled), `level:` (steps the trigger pressure) and `weapon:` (weapon slots).
 - **Logs** next to the game: `truekeys.log` (start-up, icon library, prompt keycaps) and
   `truekeys-run<N>.log` (bindings read, states, key presses).
+  Set `logging = off` under `[options]` in `truekeys.ini` and restart to disable ordinary
+  logs, their disk flushes and debugger output. Omitted or `on` keeps logging enabled.
+  Explicit F8/F11 diagnostic captures remain available. This does not change controls.
+- **Controller** (`host_pad = auto`, the default): press a button on a controller, or push a
+  trigger or stick far, and the controller has the game: its buttons do what they do without
+  truekeys, the camera behaves as the game has it, and new prompts show its buttons (a PlayStation
+  controller's, when Windows shows one connected: with an Xbox pad plugged in as well, or the
+  controller hidden behind a remapper, the pictures can be the other kind's). Any key, mouse
+  button or wheel notch, or moving the mouse, gives the game back to the keyboard and mouse. The
+  press that changes the device may not count yet, and it is one device at a time: a key and a
+  controller button don't work together. Nothing is unhooked for this: the native keys' binding
+  lists get their controller sources back in place, and the keys again afterwards.
+  `host_pad = ignore` never lets a controller through; `keep` always lets the host's pad through
+  (for hosts with a native keyboard mode), but leaves the native keys' actions off its buttons.
 - **Mouse** (`[mouse]`): `camera = native` (the default) puts the mouse straight into the cameras'
   own look input, 1:1 with no stick and no lag; `direct`, `look` and `off` are the other ways.
   `sensitivity`, with `aim_sensitivity` (right mouse held) and `vehicle_sensitivity` on top,
@@ -223,7 +238,8 @@ these copies on Uninstall.
   `truekeys-timeline-<n>.txt`. Notes behind these: [docs/research](docs/research/native-input-notes.md).
 - **Fishing:** Scroll down (toward you) to reel in and up to pay out. Each notch turns the
   reel input by 30° while luring and 90° after a successful hook. Left Alt can temporarily
-  select the faster rate. Both reel prompts show the scroll-wheel icon.
+  select the faster rate. Both reel prompts show the scroll-wheel icon. While a fish is on the
+  line, A / D steer it (the "Control" prompt).
 
 ### Default controls
 
@@ -377,7 +393,24 @@ stays off inside it so the two never run at once.
 **Cause.** `host_pad = keep` in `truekeys.ini`, so the host's own keyboard-to-controller mapping
 counts too.
 
-**Fix.** Set `host_pad = ignore` (the default). A controller then needs `host_pad = keep` (or the game without truekeys).
+**Fix.** Set `host_pad = auto` (the default): the host's pad input is dropped while you use the
+keyboard and mouse, and a controller still works when you pick it up. `host_pad = ignore` drops it
+always.
+
+</details>
+
+<details>
+<summary><b>The controller does nothing, or only its sticks work</b></summary>
+
+&nbsp;
+
+**Cause.** `host_pad = ignore` or `keep` in `truekeys.ini` (an ini from before `auto`): `ignore`
+drops the controller, and with `keep` the native keys still have its buttons' actions. Or the
+input update hook isn't in (`truekeys-run<N>.log` then has a `DEVICE host_pad = auto needs ...`
+line).
+
+**Fix.** Set `host_pad = auto`. The log says `DEVICE controller in use` when a controller takes
+over and `DEVICE keyboard and mouse in use` when the keys do.
 
 </details>
 

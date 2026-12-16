@@ -13,18 +13,56 @@ use crate::config::{Config, Pad, What};
 
 pub const KEYCAP_BASE: u32 = 1000;
 
-pub fn picker_accept_keycap(keycaps: &[u16], icon: u32) -> Option<u32> {
-    let key = icon.checked_sub(KEYCAP_BASE).and_then(|index| keycaps.get(index as usize));
-    // The builder may supply the raw controller A icon or an already resolved keycap.
-    if icon == 30 || key == Some(&0x0D) {
-        space_keycap(keycaps)
+/// The library's pictures for a controller in use (tools/build_icon_library.py), besides the
+/// game's own numbers: the stick icons as a controller has them (the game's numbers hold keyboard
+/// & mouse pictures), and every pad and stick icon as a PlayStation controller has it.
+pub const PAD_STICK_BASE: u32 = 3000;
+pub const PLAYSTATION_BASE: u32 = 4000;
+const PAD_ICONS: [u32; 20] = [4, 5, 6, 7, 8, 9, 10, 11, 16, 25, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39];
+const STICK_ICONS: [u32; 18] = [12, 13, 14, 15, 17, 18, 19, 20, 58, 21, 22, 23, 24, 26, 27, 28, 29, 59];
+
+/// The library's left-stick pictures with Z Q S D on them (tools/build_icon_library.py ZQSD_BASE):
+/// the game's numbers hold W A S D ones.
+pub const ZQSD_BASE: u32 = 5000;
+/// The left-stick icons with walk keys on them: one way (up, down, left, right), then several.
+const WALK_STICKS: [u32; 9] = [12, 13, 14, 15, 17, 18, 19, 20, 58];
+/// The walk keys (up, down, left, right) the library has stick pictures for: the game's numbers
+/// show W A S D, ZQSD_BASE + the number Z Q S D (AZERTY: keys follow the label).
+const WASD: [Option<u16>; 4] = [Some(0x57), Some(0x53), Some(0x41), Some(0x44)];
+const ZQSD: [Option<u16>; 4] = [Some(0x5A), Some(0x53), Some(0x51), Some(0x44)];
+
+/// The picture for a left-stick icon while the keyboard is in use, from the player's walk keys
+/// (`Config::walk_keys`): W A S D keep the game's number, Z Q S D get the library's Z Q S D
+/// pictures (when it has them). Any other walk keys: a one-way icon gets that key's keycap; the
+/// icons for several ways keep W A S D (no picture for those keys).
+pub fn walk_stick_icon(icon: u32, walk: [Option<u16>; 4], keycaps: &[u16], zqsd_pictures: bool) -> u32 {
+    let Some(at) = WALK_STICKS.iter().position(|&n| n == icon) else { return icon };
+    if walk == WASD {
+        icon
+    } else if walk == ZQSD && zqsd_pictures {
+        ZQSD_BASE + icon
+    } else if at < 4 {
+        walk[at].and_then(|key| keycaps.iter().position(|&c| c == key)).map_or(icon, |i| KEYCAP_BASE + i as u32)
     } else {
-        None
+        icon
     }
 }
 
-pub fn space_keycap(keycaps: &[u16]) -> Option<u32> {
-    keycaps.iter().position(|&code| code == 0x20).map(|i| KEYCAP_BASE + i as u32)
+/// The left-stick icons [`walk_stick_icon`] can change.
+pub fn walk_sticks() -> [u32; 9] {
+    WALK_STICKS
+}
+
+/// The picture a game icon number gets while a controller is in use.
+pub fn pad_icon(icon: u32, playstation: bool) -> u32 {
+    let stick = STICK_ICONS.contains(&icon);
+    if playstation && (stick || PAD_ICONS.contains(&icon)) {
+        PLAYSTATION_BASE + icon
+    } else if stick {
+        PAD_STICK_BASE + icon
+    } else {
+        icon
+    }
 }
 
 /// (icon number, pad input, name).
@@ -50,16 +88,6 @@ pub const BUTTONS: &[(u32, Pad, &str)] = &[
     (14, Pad::LeftStick(-1.0, 0.0), "LS_LEFT"),
     (15, Pad::LeftStick(1.0, 0.0), "LS_RIGHT"),
 ];
-
-/// These actions share the menu's native Enter key, independently of the host pad preset.
-pub fn is_menu_accept(action: &str) -> bool {
-    matches!(action, "FRONTEND_ACCEPT" | "FRONTEND_RDOWN" | "GAME_MENU_ACCEPT" | "MAP_MENU_ACCEPT")
-}
-
-pub fn menu_space_alias(cfg: &Config) -> bool {
-    cfg.lookup(&cfg.chain("menu", false), 0x20)
-        .is_some_and(|targets| targets.iter().any(|t| matches!(t.what, What::Key(0x0D))))
-}
 
 /// What a button mostly does in `state` (the actions to look for, in order).
 pub fn primary(state: &str, button: &str) -> &'static [&'static str] {
@@ -215,8 +243,18 @@ pub fn key_for_action(cfg: &Config, state: &str, action: &str) -> Option<u16> {
         }
     }
     let native = cfg.keybind.iter().find(|(n, _)| n == action).map(|&(_, k)| k)?;
-    if state == "menu" && native == 0x0D && is_menu_accept(action) && menu_space_alias(cfg) {
-        return Some(0x20);
+    // The observation sequence keeps the passenger state. Mirror the
+    // conditional wheel route for its zoom prompts, without relabelling
+    // regular passenger controls or the player's custom wheel bindings.
+    if state == "passenger" && action.starts_with("SNIPER_ZOOM_") {
+        if let Some([up, down]) = cfg.binocular_keys(&cfg.chain(state, false)) {
+            if native == up {
+                return Some(crate::config::WHEEL_UP);
+            }
+            if native == down {
+                return Some(crate::config::WHEEL_DOWN);
+            }
+        }
     }
     if !spare(native) {
         return Some(native);
@@ -245,12 +283,18 @@ pub fn is_paired_axis(action: &str) -> bool {
     matches!(action, "GAME_MENU_LEFT_AXIS_X" | "ID_132")
 }
 
+/// The shop's previous / next tab keys: [menu]'s previous-tab key (Q) and the [native] key of
+/// GAME_MENU_TAB_RIGHT (E).
+pub fn shop_tab_keys(cfg: &Config) -> [u16; 2] {
+    let next = cfg.keybind.iter().find(|(action, _)| action == "GAME_MENU_TAB_RIGHT").map_or(0x45, |&(_, key)| key);
+    [cfg.shop_prev_tab_key(), next]
+}
+
 /// The shop's own action labels follow the native keys routed by the controls.
-pub fn shop_hint_key(action: &str, tabs: bool, accept: bool) -> Option<u16> {
+pub fn shop_hint_key(action: &str, tabs: bool, tab_keys: [u16; 2]) -> Option<u16> {
     match action {
-        "FRONTEND_LB" | "GAME_MENU_TAB_LEFT" | "GAME_MENU_TAB_LEFT_ALT" if tabs => Some(0x51),
-        "FRONTEND_RB" | "GAME_MENU_TAB_RIGHT" | "GAME_MENU_TAB_RIGHT_ALT" if tabs => Some(0x45),
-        "FRONTEND_ACCEPT" | "GAME_MENU_ACCEPT" | "FRONTEND_RDOWN" if accept => Some(0x20),
+        "FRONTEND_LB" | "GAME_MENU_TAB_LEFT" | "GAME_MENU_TAB_LEFT_ALT" if tabs => Some(tab_keys[0]),
+        "FRONTEND_RB" | "GAME_MENU_TAB_RIGHT" | "GAME_MENU_TAB_RIGHT_ALT" if tabs => Some(tab_keys[1]),
         _ => None,
     }
 }
@@ -358,16 +402,48 @@ pub fn fishing_reel_hint(token: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn picker_accept_replaces_only_the_confirm_icon() {
-        use super::{picker_accept_keycap, KEYCAP_BASE};
-        let keys = [0xA2, 0x20, 0x0D];
-        assert_eq!(picker_accept_keycap(&keys, 30), Some(KEYCAP_BASE + 1));
-        assert_eq!(picker_accept_keycap(&keys, KEYCAP_BASE + 2), Some(KEYCAP_BASE + 1));
-        assert_eq!(picker_accept_keycap(&keys, KEYCAP_BASE), None);
-        assert_eq!(picker_accept_keycap(&keys, 31), None);
-        assert_eq!(picker_accept_keycap(&[0x0D], 30), None);
+    fn a_controller_in_use_gets_its_own_pictures() {
+        use super::{pad_icon, PAD_STICK_BASE, PLAYSTATION_BASE};
+        // A (30) and the left stick up (12): an Xbox pad keeps the game's button, a PlayStation
+        // one gets its own; the sticks never keep the keyboard & mouse pictures.
+        assert_eq!((pad_icon(30, false), pad_icon(30, true)), (30, PLAYSTATION_BASE + 30));
+        assert_eq!((pad_icon(12, false), pad_icon(12, true)), (PAD_STICK_BASE + 12, PLAYSTATION_BASE + 12));
+        // Keycaps and pictures already swapped stay.
+        for icon in [0, 1004, 2000, PAD_STICK_BASE + 12, PLAYSTATION_BASE + 30] {
+            assert_eq!((pad_icon(icon, false), pad_icon(icon, true)), (icon, icon));
+        }
     }
+
     use super::*;
+
+    #[test]
+    fn walk_stick_pictures_follow_the_layout() {
+        let keycaps: Vec<u16> = (0x41..=0x5A).collect(); // A..Z: keycap i is 'A' + i
+        let cap = |key: u16| KEYCAP_BASE + u32::from(key - 0x41);
+        let qwerty = Config::parse(include_str!("../../../config/truekeys.ini")).0;
+        let wasd = qwerty.walk_keys();
+        for n in WALK_STICKS {
+            assert_eq!(walk_stick_icon(n, wasd, &keycaps, true), n, "{n}");
+        }
+        // AZERTY: walking on Z Q S D.
+        let azerty = Config::parse("[foot]\nZ = MOVE_UP_ONLY\nQ = MOVE_LR*-1\nS = MOVE_DOWN_ONLY\nD = MOVE_LR\n").0;
+        let zqsd = azerty.walk_keys();
+        assert_eq!(zqsd, ZQSD);
+        for n in WALK_STICKS {
+            assert_eq!(walk_stick_icon(n, zqsd, &keycaps, true), ZQSD_BASE + n, "{n}");
+        }
+        // An older library without the Z Q S D pictures: the one-way icons get the keycaps.
+        assert_eq!(walk_stick_icon(12, zqsd, &keycaps, false), cap(0x5A));
+        assert_eq!(walk_stick_icon(14, zqsd, &keycaps, false), cap(0x51));
+        // Other walk keys (E S D F): one-way icons get those keycaps, the rest stay.
+        let esdf = [Some(0x45), Some(0x44), Some(0x53), Some(0x46)];
+        assert_eq!([12, 13, 14, 15].map(|n| walk_stick_icon(n, esdf, &keycaps, true)), [cap(0x45), cap(0x44), cap(0x53), cap(0x46)]);
+        assert_eq!(walk_stick_icon(17, esdf, &keycaps, true), 17);
+        // Not a left-stick icon with keys on it: unchanged.
+        for icon in [26, 30, 1004, 2000] {
+            assert_eq!(walk_stick_icon(icon, zqsd, &keycaps, true), icon);
+        }
+    }
 
     #[test]
     fn stash_axis_keys_follow_effective_bindings() {
@@ -415,16 +491,6 @@ mod tests {
 
     use crate::config::key_code;
 
-    #[test]
-    fn pause_accept_hints_follow_space_alias_only_in_menu() {
-        let (cfg, _) = Config::parse("[native]\nEnter = FRONTEND_ACCEPT MAP_MENU_ACCEPT FEED_MESSAGE_ACCEPT\n[menu : -]\nSpace = key:Enter\n");
-        assert_eq!(key_for_action(&cfg, "menu", "FRONTEND_ACCEPT"), Some(0x20));
-        assert_eq!(key_for_action(&cfg, "menu", "MAP_MENU_ACCEPT"), Some(0x20));
-        assert_eq!(key_for_action(&cfg, "foot", "FRONTEND_ACCEPT"), Some(0x0D));
-        assert_eq!(key_for_action(&cfg, "menu", "FEED_MESSAGE_ACCEPT"), Some(0x0D));
-        let (cfg, _) = Config::parse("[native]\nEnter = FRONTEND_ACCEPT\n[menu : -]\n");
-        assert_eq!(key_for_action(&cfg, "menu", "FRONTEND_ACCEPT"), Some(0x0D));
-    }
 
     #[test]
     fn default_bindings_give_pc_keys_per_state() {
@@ -447,14 +513,31 @@ mod tests {
         assert_eq!(k("foot", "RB"), key_code("Q"));
         let a = |state: &str, action: &str| key_for_action(&c, state, action);
         assert_eq!(a("foot", "GAME_MENU_CANCEL"), key_code("LCtrl"));
-        assert_eq!(a("foot", "GAME_MENU_ACCEPT"), key_code("Enter"));
+        // Every accept prompt reads Space, in menus and in in-world screens (ATM, shops, pickers).
+        for state in ["foot", "car", "menu"] {
+            for action in ["FRONTEND_ACCEPT", "GAME_MENU_ACCEPT", "FRONTEND_RDOWN", "MAP_MENU_ACCEPT",
+                "FEED_MESSAGE_ACCEPT", "PHONE_NOTIFICATION_ACCEPT", "SKIP_CUTSCENE"]
+            {
+                assert_eq!(a(state, action), key_code("Space"), "{state} {action}");
+            }
+        }
         assert_eq!(a("foot", "HUD_QUICK_SELECT_NEXT_WHEEL"), key_code("Mouse2"));
         assert_eq!(a("foot", "HUD_QUICK_SELECT_QUICK_USE_SECONDARY"), key_code("F"));
         assert_eq!(a("foot", "PHONE"), key_code("N"));
         // Through a spare key, pressed while aiming: the wheel zooms a scope, X switches shoulder.
         assert_eq!(a("foot", "SNIPER_ZOOM_IN_SECONDARY"), key_code("WheelUp"));
         assert_eq!(a("foot", "SNIPER_ZOOM_OUT_SECONDARY"), key_code("WheelDown"));
+        assert_eq!(a("passenger", "SNIPER_ZOOM_IN_SECONDARY"), key_code("WheelUp"));
+        assert_eq!(a("passenger", "SNIPER_ZOOM_OUT_SECONDARY"), key_code("WheelDown"));
+        assert_eq!(a("passenger", "VEH_SELECT_PREV_WEAPON"), key_code("WheelUp"));
+        assert_eq!(a("passenger", "VEH_SELECT_NEXT_WEAPON"), key_code("WheelDown"));
         assert_eq!(a("foot", "SWITCH_SHOULDER"), key_code("X"));
+        // Dropped-weapon pickup (F21) and interact / loot / carry (F22) both still display [E].
+        for action in ["PICKUP", "LOOT", "LOOT2", "CONTEXT", "CONTEXT_Y", "DYNAMIC_SCENARIO", "TALK"] {
+            assert_eq!(a("foot", action), key_code("E"), "{action}");
+        }
+        assert_eq!(a("foot", "PROMPT_PAGE_NEXT"), key_code("Q"));
+        assert_eq!(a("car", "CONTEXT"), key_code("E"));
         assert_eq!(a("foot", "MOVE_UD"), None);
         assert_eq!(a("foot", "NOT_AN_ACTION"), None);
         let caps = [key_code("Space").unwrap(), key_code("W").unwrap()];
@@ -490,11 +573,10 @@ mod tests {
     }
     #[test]
     fn shop_hints_only_override_the_active_shop_actions() {
-        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", true, false), Some(0x51));
-        assert_eq!(shop_hint_key("GAME_MENU_TAB_RIGHT_ALT", true, false), Some(0x45));
-        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", false, true), Some(0x20));
-        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", true, false), None);
-        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", false, true), None);
-        assert_eq!(shop_hint_key("SHOP_BUY", true, true), None);
+        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", true, [0x51, 0x45]), Some(0x51));
+        assert_eq!(shop_hint_key("GAME_MENU_TAB_RIGHT_ALT", true, [0x51, 0x45]), Some(0x45));
+        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", true, [0x51, 0x45]), None);
+        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", false, [0x51, 0x45]), None);
+        assert_eq!(shop_hint_key("SHOP_BUY", true, [0x51, 0x45]), None);
     }
 }

@@ -121,6 +121,45 @@ pub(super) fn exe_path(buf: &mut [u8]) -> &[u8] {
     &buf[..n.clamp(0, buf.len() as isize) as usize]
 }
 
+/// Whether Linux lists a PlayStation controller (DualShock 4, DualSense, DualSense Edge) among its
+/// HID devices: `HID_ID=bus:vendor:product` in `/sys/class/hidraw/hidrawN/device/uevent`. For hosts
+/// on Linux that have no Windows device list (PengVIn) or don't show the controller's maker (Wine).
+pub fn sony_pad_in_sysfs() -> bool {
+    (0..32u8).any(|i| {
+        let mut path = *b"/sys/class/hidraw/hidraw\0\0\0/device/uevent\0";
+        let tail = b"/device/uevent\0";
+        let mut at = 24;
+        if i >= 10 {
+            path[at] = b'0' + i / 10;
+            at += 1;
+        }
+        path[at] = b'0' + i % 10;
+        path[at + 1..at + 1 + tail.len()].copy_from_slice(tail);
+        let mut buf = [0u8; 512];
+        // SAFETY: a null-terminated path; reads go into our own buffer.
+        let n = unsafe {
+            let fd = syscall(SYS_OPEN, [path.as_ptr() as usize, 0x80000, 0, 0, 0, 0]);
+            if fd < 0 {
+                return false;
+            }
+            let n = syscall(SYS_READ, [fd as usize, buf.as_mut_ptr() as usize, buf.len(), 0, 0, 0]);
+            close(fd as i32);
+            n
+        };
+        n > 0 && uevent_is_sony_pad(&buf[..n as usize])
+    })
+}
+
+/// A uevent's `HID_ID=0003:0000054C:00000CE6` line names a PlayStation controller.
+fn uevent_is_sony_pad(text: &[u8]) -> bool {
+    text.split(|&c| c == b'\n').any(|line| {
+        let Some(id) = line.strip_prefix(b"HID_ID=") else { return false };
+        let mut f = id.split(|&c| c == b':');
+        let (_bus, vendor, product) = (f.next(), f.next().and_then(hex), f.next().and_then(hex));
+        matches!((vendor, product), (Some(0x054C), Some(0x05C4 | 0x09CC | 0x0BA0 | 0x0CE6 | 0x0DF2)))
+    })
+}
+
 /// Copies memory of this process; false (not a fault) where nothing is mapped.
 pub(super) fn read_memory(at: usize, out: &mut [u8]) -> bool {
     read_process(at, out) || read_through_pipe(at, out)
@@ -458,6 +497,17 @@ mod tests {
         assert_eq!((m.start, m.end, m.access, m.offset, m.path), (0x7f12a000, 0x7f12b000, READ | EXEC, 0x1000, &b"/usr/lib/a b.so"[..]));
         assert_eq!(parse_map(b"00400000-00401000 rw-p 00000000 00:00 0 ").unwrap().path, b"");
         assert!(parse_map(b"nonsense").is_none());
+    }
+
+    #[test]
+    fn a_playstation_controller_is_found_in_a_uevent() {
+        let pad = b"DRIVER=playstation\nHID_ID=0003:0000054C:00000CE6\nHID_NAME=Sony Interactive Entertainment DualSense Wireless Controller\n";
+        assert!(super::uevent_is_sony_pad(pad));
+        // Over Bluetooth (bus 0005), a DualShock 4.
+        assert!(super::uevent_is_sony_pad(b"HID_ID=0005:0000054C:000009CC\n"));
+        // A Sony headset, a keyboard.
+        assert!(!super::uevent_is_sony_pad(b"HID_ID=0003:0000054C:00000CF0\n"));
+        assert!(!super::uevent_is_sony_pad(b"HID_ID=0003:0000258A:00000016\n"));
     }
 
     #[test]

@@ -55,6 +55,13 @@ pub fn pinned(r: Rect) -> bool {
     r[2] - r[0] <= 4 || r[3] - r[1] <= 4
 }
 
+/// A 1x1 clip rectangle at the centre of `client`, keeping an unpinned cursor away from edges.
+pub fn center_pin(client: Rect) -> Rect {
+    let x = client[0] + (client[2] - client[0]) / 2;
+    let y = client[1] + (client[3] - client[1]) / 2;
+    [x, y, x + 1, y + 1]
+}
+
 fn inside(r: Rect, of: Rect) -> bool {
     r[0] >= of[0] && r[1] >= of[1] && r[2] <= of[2] && r[3] <= of[3]
 }
@@ -114,6 +121,34 @@ impl Confine {
         }
     }
 
+    /// What to do about the clip while in active gameplay (not a menu or the map). Pins an
+    /// unpinned cursor to the centre of `client` so it cannot drift to borders and trigger a
+    /// visible Windows cursor; leaves a host's own pin inside `client` alone.
+    pub fn step_play(&mut self, now: u64, clip: Option<Rect>, client: Rect, confine: bool) -> Act {
+        let is_pin = clip.is_some_and(pinned);
+        let fits = clip.is_some_and(|c| inside(c, client));
+        let ours = self.ours.filter(|&(_, got)| got == clip);
+        if ours.is_none() {
+            self.host_pin = is_pin;
+        }
+        if !confine {
+            return Act::Keep;
+        }
+        let pin = center_pin(client);
+        match ours {
+            Some((at, _)) if at == pin => {
+                if (is_pin && fits) || now < self.retry_at {
+                    Act::Keep
+                } else {
+                    Act::Clip(pin)
+                }
+            }
+            Some(_) => Act::Clip(pin),
+            None if is_pin && fits => Act::Keep,
+            None => Act::Clip(pin),
+        }
+    }
+
     /// The clip was set for `client`; Windows now reports `got`.
     pub fn set(&mut self, now: u64, client: Rect, got: Option<Rect>) {
         self.ours = Some((client, got));
@@ -154,14 +189,46 @@ mod window {
     /// `[mouse] confine_cursor`.
     pub static CONFINE: AtomicBool = AtomicBool::new(true);
 
+    /// Window message posted from the game thread when cursor state transitions (`PLAY` / `WANT_OUT`)
+    /// so the window thread updates `ShowCursor` / `ClipCursor` immediately without waiting for mouse motion.
+    pub const WM_APP_SYNC_CURSOR: u32 = os::WM_APP + 0x174B;
+
     static STATE: host::lock::Lock<Confine> = host::lock::Lock::new(Confine::new());
     static OUT: AtomicBool = AtomicBool::new(false);
+    /// Whether `os::cursor_hide()` was applied by us for active play.
+    static PLAY_HIDDEN: AtomicBool = AtomicBool::new(false);
+    /// Periodic watchdog timestamp (ms) for catching external cursor unhide/unpin in play.
+    static LAST_WATCH_MS: AtomicU64 = AtomicU64::new(0);
     /// The window is being moved or sized, or its menu is open.
     static MODAL: AtomicBool = AtomicBool::new(false);
     /// The mouse pressed the window's frame: free until it is back over the game's picture.
     static FRAME: AtomicBool = AtomicBool::new(false);
     static LAST_INPUT: AtomicU64 = AtomicU64::new(0);
     static FOCUS: host::lock::Lock<Refocus> = host::lock::Lock::new(Refocus::new());
+
+    /// Updates `PLAY` and `WANT_OUT` from the game thread and wakes the window thread immediately
+    /// on transitions (or if Windows/an overlay made the cursor visible again mid-play).
+    pub fn sync_state(hwnd: Option<Hwnd>, play: bool, want_out: bool, now_ms: u64) {
+        let prev_play = PLAY.swap(play, Relaxed);
+        let prev_want = WANT_OUT.swap(want_out, Relaxed);
+        if host::native::on() {
+            return;
+        }
+        let Some(h) = hwnd else { return };
+        let mut wake = prev_play != play || prev_want != want_out;
+        if !wake && play && !want_out && !FRAME.load(Relaxed) && !MODAL.load(Relaxed) {
+            let last = LAST_WATCH_MS.load(Relaxed);
+            if now_ms.saturating_sub(last) >= 250 {
+                LAST_WATCH_MS.store(now_ms, Relaxed);
+                if os::cursor_showing() || (CONFINE.load(Relaxed) && !os::cursor_pinned()) {
+                    wake = true;
+                }
+            }
+        }
+        if wake {
+            let _ = os::post_message_w(h, WM_APP_SYNC_CURSOR, 0, 0);
+        }
+    }
 
     const WM_ACTIVATE: u32 = 0x0006;
     const WM_SETFOCUS: u32 = 0x0007;
@@ -229,7 +296,10 @@ mod window {
                 };
                 FOCUS.lock().button(vk, false);
             }
-            WM_NCLBUTTONDOWN => FRAME.store(true, Relaxed),
+            WM_NCLBUTTONDOWN => {
+                FRAME.store(true, Relaxed);
+                let_go();
+            }
             WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {
                 MODAL.store(true, Relaxed);
                 let_go();
@@ -254,8 +324,9 @@ mod window {
         }
         if WANT_OUT.load(Relaxed) {
             os::cursor_arrow();
-        } else if PLAY.load(Relaxed) && !FRAME.load(Relaxed) && os::in_front(hwnd) {
-            os::cursor_none();
+        } else if PLAY.load(Relaxed) && !FRAME.load(Relaxed) && !MODAL.load(Relaxed) && os::in_front(hwnd) {
+            PLAY_HIDDEN.store(true, Relaxed);
+            os::cursor_hide();
         } else {
             return false;
         }
@@ -270,6 +341,9 @@ mod window {
     }
 
     fn let_go() {
+        if PLAY_HIDDEN.swap(false, Relaxed) {
+            os::cursor_unhide();
+        }
         let clip = os::clip_now();
         let ours = STATE.lock().let_go(clip);
         if ours {
@@ -281,14 +355,13 @@ mod window {
         if FOCUS.lock().away || !os::in_front(hwnd) || MODAL.load(Relaxed) {
             return;
         }
+        let play = PLAY.load(Relaxed);
         let want = WANT_OUT.load(Relaxed);
+        let hide_play = play && !want;
         if !want && OUT.swap(false, Relaxed) {
             // The menu closed: hidden again, and pinned to the centre if the host had it there.
             let pin = STATE.lock().take_pin();
             os::cursor_back(hwnd, pin);
-            if PLAY.load(Relaxed) {
-                os::cursor_none();
-            }
         }
         let Some(client) = os::client_on_screen(hwnd) else { return };
         if FRAME.load(Relaxed) {
@@ -300,9 +373,29 @@ mod window {
         }
         let now = host::sys::now_ms();
         let clip = os::clip_now();
+        let confine = CONFINE.load(Relaxed);
+        if hide_play {
+            if !PLAY_HIDDEN.swap(true, Relaxed) || os::cursor_showing() {
+                os::cursor_hide();
+            }
+            let act = STATE.lock().step_play(now, clip, client, confine);
+            if let Act::Clip(pin) = act {
+                os::set_cursor_pos(pin[0], pin[1]);
+                os::set_clip(Some(pin));
+                let got = os::clip_now();
+                STATE.lock().set(now, pin, got);
+            }
+            // Clear any pending refocus pull once we've pinned inside the window.
+            let _ = core::mem::take(&mut FOCUS.lock().pull_inside);
+            return;
+        }
+        if PLAY_HIDDEN.swap(false, Relaxed) {
+            os::cursor_unhide();
+            os::cursor_arrow();
+        }
         let unpins = want && clip.is_some_and(pinned);
         // Not held across the Windows calls: they may send this window a message.
-        let act = STATE.lock().step(now, clip, client, want, CONFINE.load(Relaxed));
+        let act = STATE.lock().step(now, clip, client, want, confine);
         match act {
             Act::Keep => {}
             Act::Clip(_) | Act::Open => {
@@ -314,7 +407,7 @@ mod window {
         // Windows sometimes delays a new clip on activation. Put an outside cursor back
         // inside once, without waiting for a mouse move or a click on the other monitor.
         let pull_inside = core::mem::take(&mut FOCUS.lock().pull_inside);
-        if pull_inside && CONFINE.load(Relaxed) && os::in_front(hwnd) {
+        if pull_inside && confine && os::in_front(hwnd) {
             if let Some([x, y]) = os::cursor_pos() {
                 if x < client[0] || x >= client[2] || y < client[1] || y >= client[3] {
                     os::set_cursor_pos((client[0] + client[2]) / 2, (client[1] + client[3]) / 2);
@@ -443,5 +536,29 @@ mod tests {
         c.set(0, LEFT, Some(DESKTOP));
         assert_eq!(c.step(1, Some(DESKTOP), LEFT, true, false), Act::Keep);
         assert!(c.take_pin());
+    }
+
+    #[test]
+    fn play_pins_unpinned_cursor_and_unpins_for_map_or_menu() {
+        let mut c = Confine::new();
+        let pin = center_pin(MAIN);
+        assert_eq!(c.step_play(0, Some(DESKTOP), MAIN, true), Act::Clip(pin));
+        c.set(0, pin, Some(pin));
+        assert_eq!(c.step_play(1, Some(pin), MAIN, true), Act::Keep);
+        // Entering the world map (free = false) still unpins our play-pin to the client area.
+        assert_eq!(c.step(2, Some(pin), MAIN, false, true), Act::Clip(MAIN));
+        c.set(2, MAIN, Some(MAIN));
+        // Back to play: re-pins to centre immediately.
+        assert_eq!(c.step_play(3, Some(MAIN), MAIN, true), Act::Clip(pin));
+        c.set(3, pin, Some(pin));
+        // Focus loss releases our play-pin.
+        assert!(c.let_go(Some(pin)));
+    }
+
+    #[test]
+    fn play_leaves_host_pin_alone() {
+        let mut c = Confine::new();
+        assert_eq!(c.step_play(0, Some(PIN), LEFT, true), Act::Keep);
+        assert!(!c.let_go(Some(PIN)));
     }
 }

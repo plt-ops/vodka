@@ -11,7 +11,9 @@ each key sends the game's own control actions. The README covers how it works an
 Don't break these, even when asked to "just make it work":
 
 1. **Never controller input.** Don't add `pad:` targets to `config/truekeys.ini`. Don't write the
-   game's pad state, imitate a controller or pass the host's pad through. When the game only reacts
+   game's pad state, imitate a controller or pass the host's pad through while the keyboard and
+   mouse are in use (`host_pad = auto` hands the game to a real controller only while it is the
+   device in use; don't widen that). When the game only reacts
    to a pad button, hook that check so it reads the game action (see `HIDDEN_BY_BINDING` in
    `crates/controls/src/lib.rs`). If you can't find a native path, stop and report what you found.
    Don't fall back to a pad mapping. The existing `Num8` / `Num5 = pad:LS_*` lean lines are a known
@@ -38,6 +40,13 @@ Don't break these, even when asked to "just make it work":
 - Game addresses are for the supported build only (README). Check any new hook target against its
   first bytes, the way the existing hooks do.
 - Never commit game files, extracted assets or decompiled code.
+- **Keyboard layouts.** Keys are read by virtual-key code, which follows the label printed on the
+  key, so WASD is ZQSD on AZERTY. Don't hard-code keys in the code (`b'W'`, `0x51` for Q, ...) for
+  something a player presses. Every such key comes from `truekeys.ini`. If a feature follows
+  another function's key (the map's panning, the ATM amount keys and walking), resolve that key from
+  the config (`Config::walk_keys`, `Config::shop_prev_tab_key`). An action that should move with a
+  stick direction goes in its `@` group, not only on the key's line. Add a test with a remapped
+  layout (see `shop_and_atm_keys_follow_the_layout`).
 
 ## Reporting
 

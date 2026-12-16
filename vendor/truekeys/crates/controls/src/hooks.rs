@@ -420,7 +420,7 @@ pub mod learn {
     pub const RADIO_READS: u32 = 16;
     pub const POOL_READS: u32 = 32;
     pub const PHONE_READS: u32 = 64;
-    pub const MEDITATION_READS: u32 = 128;
+    pub const BINOCULAR_READS: u32 = 256;
 
     pub fn set_tracking(mask: u32, enabled: bool) {
         let current = READ_TRACKING.load(Ordering::Relaxed) & mask != 0;
@@ -446,8 +446,8 @@ pub mod learn {
     #[inline]
     pub fn read(state: usize, tracking: u32) {
         if let Some(id) = id_of(state) {
-            let meditation = tracking & MEDITATION_READS != 0 && matches!(id, crate::meditation::RIGHT_X | crate::meditation::RIGHT_Y);
-            if meditation || tracking & LOG_READS != 0 || crate::fishing::watches_action(id) || crate::meter::watches_action(id) || crate::cable::watches_action(id) || crate::radiomenu::watches_action(id) || crate::pool::watches_action(id) || crate::phone_call::watches_action(id) {
+            let binoculars = tracking & BINOCULAR_READS != 0 && crate::scope::watches_action(id);
+            if binoculars || tracking & LOG_READS != 0 || crate::fishing::watches_action(id) || crate::meter::watches_action(id) || crate::cable::watches_action(id) || crate::radiomenu::watches_action(id) || crate::pool::watches_action(id) || crate::phone_call::watches_action(id) {
                 READ[id].store(frame(), Ordering::Relaxed);
             }
         }
@@ -572,8 +572,9 @@ pub fn set_suppress(mask: u32) {
 /// The mod is on: stand-in keys are dropped from the pad (checked live in the pad writer).
 static TAKE_KEYS: AtomicU32 = AtomicU32::new(0);
 
-/// The mod is on and `host_pad = ignore`: everything the host writes to the pad (buttons,
-/// triggers, sticks) is dropped; only the mod's own pad inputs count.
+/// The mod is on and `host_pad = ignore` (or `auto` with the keyboard and mouse in use):
+/// everything the host writes to the pad (buttons, triggers, sticks) is dropped; only the mod's
+/// own pad inputs count.
 static DROP_HOST_PAD: AtomicU32 = AtomicU32::new(0);
 
 pub fn set_drop_host_pad(on: bool) {
@@ -582,6 +583,20 @@ pub fn set_drop_host_pad(on: bool) {
 
 fn host_pad_dropped() -> bool {
     DROP_HOST_PAD.load(Ordering::Relaxed) != 0
+}
+
+/// The host wrote pad input since the step last asked: a button down that isn't a held key's
+/// stand-in, or a trigger or stick past [`HOST_PAD_FAR`]. For `host_pad = auto` (device.rs).
+static HOST_PAD_SEEN: AtomicU32 = AtomicU32::new(0);
+/// How far a trigger or stick must be for that: past a worn stick's drift and a resting trigger.
+const HOST_PAD_FAR: f32 = 0.5;
+
+fn host_pad_seen() {
+    HOST_PAD_SEEN.store(1, Ordering::Relaxed);
+}
+
+pub fn take_host_pad_seen() -> bool {
+    HOST_PAD_SEEN.swap(0, Ordering::Relaxed) != 0
 }
 
 pub fn set_take_keys(on: bool) {
@@ -619,6 +634,9 @@ unsafe extern "system" fn write_button(device: *mut u8, index: u32, raw: u32) {
     let suppressed = index < 32
         && (SUPPRESS.load(Ordering::Relaxed) & (1 << index) != 0
             || (raw != 0 && TAKE_KEYS.load(Ordering::Relaxed) != 0 && stand_in_down(index)));
+    if raw != 0 && !suppressed {
+        host_pad_seen();
+    }
     let raw = if suppressed || host_pad_dropped() { 0 } else { raw };
     let w: unsafe extern "system" fn(*mut u8, u32, u32) = core::mem::transmute(base + WRITE_BUTTON as usize);
     w(device, index, if held { 1 } else { raw });
@@ -627,6 +645,9 @@ unsafe extern "system" fn write_button(device: *mut u8, index: u32, raw: u32) {
 unsafe fn trigger(device: *mut u8, axis: u32, raw: f32, dz: f32, limit: f32, add: f32) {
     let base = BASE.load(Ordering::Relaxed);
     let w: unsafe extern "system" fn(*mut u8, u32, f32, f32, f32) = core::mem::transmute(base + WRITE_TRIGGER as usize);
+    if raw > HOST_PAD_FAR {
+        host_pad_seen();
+    }
     let raw = if host_pad_dropped() { 0.0 } else { raw };
     w(device, axis, if add > raw { add } else { raw }, dz, limit);
 }
@@ -641,6 +662,9 @@ unsafe extern "system" fn write_right_trigger(device: *mut u8, axis: u32, raw: f
 
 unsafe extern "system" fn write_left_stick(device: *mut u8, x: f32, y: f32) {
     let base = BASE.load(Ordering::Relaxed);
+    if x.abs() > HOST_PAD_FAR || y.abs() > HOST_PAD_FAR {
+        host_pad_seen();
+    }
     // `pad:` stick values go in as they are: + down (pad:LS_UP leans a bike forward; tried in game).
     let (x, y) = if STICK.load(Ordering::Relaxed) != 0 {
         (f(&LX), f(&LY))
@@ -777,6 +801,9 @@ unsafe extern "system" fn write_right_stick(device: *mut u8, x: f32, y: f32) {
         run_step(hook);
     }
     let base = BASE.load(Ordering::Relaxed);
+    if x.abs() > HOST_PAD_FAR || y.abs() > HOST_PAD_FAR {
+        host_pad_seen();
+    }
     let (x, y) = if RSTICK.load(Ordering::Relaxed) != 0 {
         (f(&RX), f(&RY))
     } else if host_pad_dropped() {
@@ -946,6 +973,8 @@ pub fn install_auto_center(base: usize, size: usize) -> Result<usize, String> {
 // The lockpick minigames (slim jim, hotwire, snap gun) read the LOCKPICK_* / SNAPGUN_* stick
 // actions; any read of one of them stamps the frame, so the step knows a minigame is open (mouse = virtual right stick).
 pub static MINIGAME_STATES: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
+pub static MEDITATION_STATES: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+pub static MEDITATION_FRAME: AtomicU32 = AtomicU32::new(0);
 pub static MINIGAME_FRAME: AtomicU32 = AtomicU32::new(0);
 /// cable.rs: the state of the action it starts from, and the frame that was last read in.
 pub static CABLE_STATE: AtomicUsize = AtomicUsize::new(0);
@@ -961,6 +990,9 @@ fn minigame_seen(state: usize) {
     }
     if POOL_STATE.load(Ordering::Relaxed) == state {
         POOL_FRAME.store(learn::frame(), Ordering::Relaxed);
+    }
+    if MEDITATION_STATES.iter().any(|s| s.load(Ordering::Relaxed) == state) {
+        MEDITATION_FRAME.store(learn::frame(), Ordering::Relaxed);
     }
     for s in &MINIGAME_STATES {
         if s.load(Ordering::Relaxed) == state {

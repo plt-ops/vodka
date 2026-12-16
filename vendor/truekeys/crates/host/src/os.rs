@@ -67,6 +67,50 @@ static REGISTER_CLASS_EX_W: Lazy = Lazy::new("user32.dll", "RegisterClassExW");
 static CREATE_WINDOW_EX_W: Lazy = Lazy::new("user32.dll", "CreateWindowExW");
 static REGISTER_RAW_INPUT_DEVICES: Lazy = Lazy::new("user32.dll", "RegisterRawInputDevices");
 static GET_MESSAGE_W: Lazy = Lazy::new("user32.dll", "GetMessageW");
+static GET_RAW_INPUT_DEVICE_LIST: Lazy = Lazy::new("user32.dll", "GetRawInputDeviceList");
+static GET_RAW_INPUT_DEVICE_INFO_W: Lazy = Lazy::new("user32.dll", "GetRawInputDeviceInfoW");
+static WINE_GET_VERSION: Lazy = Lazy::new("ntdll.dll", "wine_get_version");
+
+/// Whether a PlayStation controller is connected: a gamepad of Sony's among Windows' raw input
+/// devices, or on Linux (PengVIn, Wine) among the kernel's HID devices. False where the host
+/// hides the controller.
+pub fn sony_pad_connected() -> bool {
+    if sony_pad_in_windows_list() {
+        return true;
+    }
+    // PengVIn has no Windows device list; Wine's may show a mapped controller under another maker.
+    // Both run on Linux, where the kernel's own list has it (system calls: never on Windows).
+    (crate::native::on() || WINE_GET_VERSION.get() != 0) && crate::native::os::sony_pad_in_sysfs()
+}
+
+fn sony_pad_in_windows_list() -> bool {
+    let (list, info) = (GET_RAW_INPUT_DEVICE_LIST.get(), GET_RAW_INPUT_DEVICE_INFO_W.get());
+    if list == 0 || info == 0 {
+        return false;
+    }
+    // RAWINPUTDEVICELIST: the device's handle, its type.
+    let mut devices = [[0usize; 2]; 128];
+    let mut n = devices.len() as u32;
+    // SAFETY: GetRawInputDeviceList(list, &count, entry size): how many it wrote, -1 on failure.
+    let got = unsafe { core::mem::transmute::<usize, extern "system" fn(*mut [usize; 2], *mut u32, u32) -> u32>(list)(devices.as_mut_ptr(), &mut n, 16) };
+    if got == u32::MAX {
+        return false;
+    }
+    devices.iter().take(got as usize).any(|d| {
+        let mut i = [0u32; 8];
+        i[0] = 32;
+        let mut size = 32u32;
+        // SAFETY: GetRawInputDeviceInfoW(device, RIDI_DEVICEINFO, &info, &size).
+        let r = unsafe { core::mem::transmute::<usize, extern "system" fn(usize, u32, *mut u32, *mut u32) -> u32>(info)(d[0], 0x2000_000B, i.as_mut_ptr(), &mut size) };
+        r != 0 && r != u32::MAX && is_sony_pad(&i)
+    })
+}
+
+/// A RID_DEVICE_INFO (size, type, then a HID's vendor, product, version, usage page | usage << 16)
+/// of a HID (type 2) gamepad or joystick (page 1, usage 5 or 4) with Sony's vendor id.
+fn is_sony_pad(info: &[u32; 8]) -> bool {
+    info[1] == 2 && info[2] == 0x054C && info[5] & 0xFFFF == 1 && matches!(info[5] >> 16, 4 | 5)
+}
 static DISPATCH_MESSAGE_W: Lazy = Lazy::new("user32.dll", "DispatchMessageW");
 static POST_MESSAGE_W: Lazy = Lazy::new("user32.dll", "PostMessageW");
 static GET_CURRENT_PROCESS_ID: Lazy = Lazy::new("kernel32.dll", "GetCurrentProcessId");
@@ -219,16 +263,24 @@ pub fn in_front(hwnd: Hwnd) -> bool {
     }
 }
 
-/// The mouse cursor in `hwnd`'s client area as a share of its size (0..1 each way, clamped), and
-/// whether the cursor is showing; None when user32 can't tell.
-pub fn cursor_in_client(hwnd: Hwnd) -> Option<(f32, f32, bool)> {
-    let (p, r) = (cursor_pos()?, client_on_screen(hwnd)?);
+/// Whether Windows currently considers the cursor visible (`CURSOR_SHOWING`).
+pub fn cursor_showing() -> bool {
     let info = GET_CURSOR_INFO.get();
+    if info == 0 {
+        return false;
+    }
     // CURSORINFO: cbSize, flags (1 = showing), hCursor, ptScreenPos.
     let mut ci = [0u32; 6];
     ci[0] = 24;
     // SAFETY: GetCursorInfo's documented signature, into our own structure.
-    let showing = info != 0 && unsafe { core::mem::transmute::<usize, extern "system" fn(*mut u32) -> i32>(info)(ci.as_mut_ptr()) } != 0 && ci[1] & 1 != 0;
+    unsafe { core::mem::transmute::<usize, extern "system" fn(*mut u32) -> i32>(info)(ci.as_mut_ptr()) != 0 && ci[1] & 1 != 0 }
+}
+
+/// The mouse cursor in `hwnd`'s client area as a share of its size (0..1 each way, clamped), and
+/// whether the cursor is showing; None when user32 can't tell.
+pub fn cursor_in_client(hwnd: Hwnd) -> Option<(f32, f32, bool)> {
+    let (p, r) = (cursor_pos()?, client_on_screen(hwnd)?);
+    let showing = cursor_showing();
     let share = |i: usize| ((p[i] - r[i]) as f32 / (r[i + 2] - r[i]) as f32).clamp(0.0, 1.0);
     Some((share(0), share(1), showing))
 }
@@ -237,6 +289,8 @@ pub const WM_SETCURSOR: u32 = 0x0020;
 
 /// How many `ShowCursor(TRUE)` it took to show the cursor for a menu (hosts hide it).
 static CURSOR_SHOWS: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+/// How many `ShowCursor(FALSE)` it took to hide the cursor in play (hosts that don't hide it, e.g. VODKA with Enabled=0).
+static CURSOR_HIDES: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 
 /// The rectangle the cursor can move in (the whole desktop when nothing clips it).
 pub fn clip_now() -> Option<[i32; 4]> {
@@ -328,6 +382,40 @@ pub fn cursor_none() {
     if set != 0 {
         // SAFETY: SetCursor(NULL).
         unsafe { core::mem::transmute::<usize, extern "system" fn(usize) -> usize>(set)(0) };
+    }
+}
+
+/// Hides the cursor on the window's thread via `ShowCursor(FALSE)` (when currently visible) and
+/// `SetCursor(NULL)`, recording how many decrements were applied so [`cursor_unhide`] restores the
+/// exact display count.
+pub fn cursor_hide() {
+    cursor_none();
+    let show = SHOW_CURSOR.get();
+    if show == 0 || !cursor_showing() {
+        return;
+    }
+    // SAFETY: ShowCursor's documented signature.
+    let show = unsafe { core::mem::transmute::<usize, extern "system" fn(i32) -> i32>(show) };
+    let mut n = 0;
+    while n < 64 {
+        n += 1;
+        if show(0) < 0 {
+            break;
+        }
+    }
+    CURSOR_HIDES.fetch_add(n, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Restores the thread's cursor display count after [`cursor_hide`].
+pub fn cursor_unhide() {
+    let hides = CURSOR_HIDES.swap(0, core::sync::atomic::Ordering::Relaxed);
+    let show = SHOW_CURSOR.get();
+    if show != 0 && hides > 0 {
+        // SAFETY: ShowCursor's documented signature.
+        let show = unsafe { core::mem::transmute::<usize, extern "system" fn(i32) -> i32>(show) };
+        for _ in 0..hides {
+            show(1);
+        }
     }
 }
 
@@ -561,4 +649,18 @@ pub fn api() -> Option<&'static Api> {
         *g = Some(alloc::boxed::Box::leak(alloc::boxed::Box::new(api)));
     }
     *g
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_sony_gamepad_is_told_from_other_devices() {
+        // Size, HID, vendor, product, version, usage page 1 | usage 5 (gamepad).
+        let pad = [32, 2, 0x054C, 0x0CE6, 0x100, 1 | 5 << 16, 0, 0];
+        assert!(super::is_sony_pad(&pad));
+        // Another maker's pad, Sony's headset (consumer control), a keyboard entry.
+        assert!(!super::is_sony_pad(&[32, 2, 0x045E, 0x0B12, 0x100, 1 | 5 << 16, 0, 0]));
+        assert!(!super::is_sony_pad(&[32, 2, 0x054C, 0x0CF0, 0x100, 0xC | 1 << 16, 0, 0]));
+        assert!(!super::is_sony_pad(&[32, 1, 0x054C, 0, 0, 1 | 5 << 16, 0, 0]));
+    }
 }

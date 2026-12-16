@@ -14,7 +14,7 @@
 
 use alloc::vec::Vec;
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use host::hooks::CallSite;
 
@@ -51,8 +51,17 @@ const ZU: AtomicUsize = AtomicUsize::new(0);
 static LB_MAPPINGS: [AtomicUsize; MAPS_MAX] = [ZU; MAPS_MAX];
 
 
+/// Nothing is caught: the mod's own lists hold their controller sources (`host_pad = auto`, a
+/// controller in use), so every bound mapping would be. A hidden mapping made meanwhile keeps its
+/// controller source and is caught at the walk that follows the keys coming back.
+static PAUSED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_paused(paused: bool) {
+    PAUSED.store(paused, Ordering::Relaxed);
+}
+
 unsafe extern "system" fn lookup(table: *mut u8, out: *mut u8, key: *const u32, ret: usize) -> u64 {
-    if !key.is_null() && WATCH.contains(&key.read_unaligned()) {
+    if !key.is_null() && !PAUSED.load(Ordering::Relaxed) && WATCH.contains(&key.read_unaligned()) {
         let base = BASE.load(Ordering::Relaxed);
         // The call site: the return address minus the 5-byte call.
         let site = ret.wrapping_sub(base).wrapping_sub(5) as u32;
