@@ -8,19 +8,44 @@ pub const OFFICIAL_SHA256: &str =
 pub const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 
 pub fn fingerprint(dir: &Path, names: &[&str]) -> Result<String, String> {
+    fingerprint_with(dir, names, |_| None)
+}
+
+/// Preserve the release hash framing while allowing verified migration bytes for absent files.
+pub fn fingerprint_with<'a>(
+    dir: &Path,
+    names: &[&str],
+    supplied: impl Fn(&str) -> Option<&'a [u8]>,
+) -> Result<String, String> {
+    use std::io::ErrorKind;
     let mut pack = Sha256::new();
     for &name in names {
         let path = dir.join(name);
-        let mut file = fs::File::open(&path).map_err(|e| format!("Missing {name}: {e}"))?;
-        let len = file.metadata().map_err(|e| e.to_string())?.len();
-        if !(1..=16 * 1024 * 1024).contains(&len) {
-            return Err(format!("Invalid size for {name}"));
-        }
         let mut digest = Sha256::new();
-        let read = std::io::copy(&mut file.by_ref().take(len + 1), &mut digest)
-            .map_err(|e| e.to_string())?;
-        if read != len {
-            return Err(format!("Incomplete read of {name}"));
+        match fs::File::open(&path) {
+            Ok(mut file) => {
+                let len = file.metadata().map_err(|e| e.to_string())?.len();
+                if !(1..=16 * 1024 * 1024).contains(&len) {
+                    return Err(format!("Invalid size for {name}"));
+                }
+                let read = std::io::copy(&mut file.by_ref().take(len + 1), &mut digest)
+                    .map_err(|e| e.to_string())?;
+                if read != len {
+                    return Err(format!("Incomplete read of {name}"));
+                }
+            }
+            Err(error)
+                if error.kind() == ErrorKind::NotFound
+                    && fs::symlink_metadata(&path)
+                        .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+                    && let Some(bytes) = supplied(name) =>
+            {
+                if !(1..=16 * 1024 * 1024).contains(&bytes.len()) {
+                    return Err(format!("Invalid size for {name}"));
+                }
+                digest.update(bytes);
+            }
+            Err(error) => return Err(format!("Missing {name}: {error}")),
         }
         pack.update(name.as_bytes());
         pack.update([0]);
@@ -39,6 +64,23 @@ pub fn expected(dir: Option<&Path>, names: &[&str]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migration_bytes_share_the_source_build_fingerprint_and_never_replace_present_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let names = ["existing.dxil", "missing.dxil"];
+        fs::write(tmp.path().join(names[0]), b"original").unwrap();
+        let supplied = |_: &str| Some(&b"migration"[..]);
+        let missing = fingerprint_with(tmp.path(), &names, supplied).unwrap();
+        fs::write(tmp.path().join(names[1]), b"migration").unwrap();
+        assert_eq!(fingerprint(tmp.path(), &names).unwrap(), missing);
+        assert_eq!(
+            fingerprint_with(tmp.path(), &names, supplied).unwrap(),
+            missing
+        );
+        fs::write(tmp.path().join(names[1]), b"").unwrap();
+        assert!(fingerprint_with(tmp.path(), &names, supplied).is_err());
+    }
 
     #[test]
     fn standalone_launcher_keeps_official_pin_without_reading_local_outputs() {
