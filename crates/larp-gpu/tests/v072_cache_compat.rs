@@ -101,6 +101,7 @@ fn translation_inputs() {
         larp_shader::sources().iter().copied().chain([SHADER]),
         "84489667448adc8f620585c604c8ce3a124e623e561048bea47cee5e75f8ed4b",
     );
+    // Native 5K intentionally changes these rules; the shared translator pin above is unchanged.
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");
     let rules = files(&src.join("by_hash"))
@@ -115,7 +116,7 @@ fn translation_inputs() {
     pin(
         "per-program rules",
         rules,
-        "898772a691410a2ce5cb5b6f1a71c9db34112bf012cab12c413baccec665b071",
+        "075f25138c8c79ace652f2ad1da49735c6190161fffa98108c333f7cace57dc9",
     );
 }
 
@@ -197,7 +198,8 @@ fn pipeline_keys() {
 
 #[test]
 fn replacement_inputs() {
-    // A stale build tree must not hide a source edit, addition or removal.
+    // Native 5K intentionally changes 16 replacement sources. Keep an exact branch
+    // snapshot so a stale build tree cannot hide another source edit, addition or removal.
     let dir = repo().join("shaders/replace");
     let sources = files(&dir)
         .into_iter()
@@ -220,7 +222,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "2bdc31ad610f1b1252d46d5e030d7621a26129037e6a9c9a7736866b106a529d",
+        "83906bc1089e860d0c17472cd7d7c410a56299a0b7e3bae98d1fe18437e095e8",
     );
 }
 
@@ -236,7 +238,10 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
             "-Command",
             r#"$ErrorActionPreference = 'Stop'
             foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
-                (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
+                $stream = [IO.File]::OpenRead((Join-Path (Get-Location).Path $name))
+                $hash = [Security.Cryptography.SHA256]::Create()
+                try { [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+                finally { $hash.Dispose(); $stream.Dispose() }
             }"#,
         ])
         .env("VODKA_HASH_FILES", names.join("|"))
@@ -261,6 +266,38 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
         .collect();
     assert_eq!(hashes.len(), names.len());
     hashes
+}
+
+// Changed wide-lighting shaders must be recompiled even if a stale package
+// happens to match the old published checksum.
+const WIDE_SHADERS: &[&str] = &[
+    "1250dc0656b3c091",
+    "17829ac71aab4e8d",
+    "191ecaed66eea3b1",
+    "221925bf9ed4e06e",
+    "22f3f0f74693bff9",
+    "534b3645dd344ab2",
+    "693d1d787d4a22eb",
+    "7ec122fc9eedf367",
+    "813783478ebb80e6",
+    "a1b20bc47e3c9597",
+    "a41f0b553a07e79d",
+    "afeea48bbb9913ad",
+    "b8f3f7979d6bbc50",
+    "e8c962358d862e3f",
+    "fb515ca95d694c18",
+    "ffd9788ba9fec033",
+];
+fn needs_reference(name: &str, actual: &str, published: &str) -> bool {
+    actual != published || Path::new(name).file_name().and_then(|n| n.to_str())
+        .is_some_and(|leaf| WIDE_SHADERS.iter().any(|id| leaf.starts_with(id)))
+}
+#[test]
+fn intentional_wide_shaders_refuse_old_published_outputs() {
+    assert!(needs_reference("191ecaed66eea3b1.compute.dxil", "old", "old"));
+    assert!(needs_reference("nvidia-od/191ecaed66eea3b1.compute.dxil", "old", "old"));
+    assert!(!needs_reference("unaffected.compute.dxil", "same", "same"));
+    assert!(needs_reference("unaffected.compute.dxil", "stale", "current"));
 }
 
 #[test]
@@ -317,12 +354,39 @@ fn shipped_replacements() {
             "missing replacement: {name}"
         );
     }
-    for (name, digest) in names.iter().zip(sha256(&dir, &names)) {
-        assert_eq!(
-            digest,
-            expected[name.as_str()],
-            "v0.7.2 SHA-256 mismatch: {name}"
-        );
+    let actual = sha256(&dir, &names);
+    let changed: Vec<_> = names.iter().zip(&actual)
+        .filter(|(name, digest)| needs_reference(name, digest, expected[name.as_str()]))
+        .map(|(name, _)| name.clone()).collect();
+    if changed.is_empty() { return; }
+    // The fork changes shader code, and DXC versions / checkout line endings can
+    // also differ from the published archive. Do not accept arbitrary new hashes:
+    // require byte-for-byte agreement with freshly compiled current source using
+    // the same release flags. The exact source/option snapshot is pinned above.
+    let reference = repo().join("target").join(format!("replacement-reference-{}", std::process::id()));
+    fs::create_dir_all(&reference).unwrap();
+    let dxc = std::env::var_os("DXC").expect("set DXC to the release compiler to verify locally built replacements");
+    for name in &changed {
+        let dest = reference.join(name);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        if name.ends_with(".dxil") {
+            let leaf = Path::new(name).file_name().unwrap().to_str().unwrap();
+            let source = repo().join("shaders/replace").join(leaf.replace(".dxil", ".hlsl"));
+            let profile = if leaf.contains(".compute.") { "cs_6_6" }
+                else if leaf.contains(".pixel.") { "ps_6_6" }
+                else if leaf.contains(".vertex.") { "vs_6_6" } else { "ms_6_6" };
+            let opt = if name.starts_with("nvidia-od/") { "-Od" } else { "-O3" };
+            let output = Command::new(&dxc).args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", opt, "-Qstrip_reflect"])
+                .arg(&source).arg("-Fo").arg(&dest).output().unwrap();
+            assert!(output.status.success(), "{}: {}", source.display(), String::from_utf8_lossy(&output.stderr));
+        } else {
+            fs::copy(repo().join("shaders/replace").join(name), &dest).unwrap();
+        }
+    }
+    let reference_hashes = sha256(&reference, &changed);
+    for (name, digest) in changed.iter().zip(reference_hashes) {
+        let index = names.binary_search(name).unwrap();
+        assert_eq!(actual[index], digest, "built replacement does not match current release source: {name}");
     }
 }
 
