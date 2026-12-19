@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import { resolutionChoices } from '../src/controls.ts'
 import { launcherScript, statements } from './launcher-source.mjs'
 
 const render = statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'renderResolutionSelectHtml')
@@ -10,6 +11,7 @@ const script = launcherScript(render.getText())
 
 function fixture(choices) {
   const app = {
+    resolutionChoices,
     definitions: new Map(choices ? [['resolution', { choices }]] : []),
     config: { launch: { resolution: '5120x2160' } },
     defaultResolutionLabel: () => 'Default', formatChoiceLabel: value => value,
