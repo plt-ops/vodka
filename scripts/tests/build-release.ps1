@@ -47,7 +47,7 @@ try {
     # Keep the native probe distinct from the game in process listings.
     $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\build-release.ps1'))
     [IO.File]::WriteAllText($packager, $source.Replace('\release\vodka.exe', '\release\ManifestFixture.exe'))
-    foreach ($file in @('LICENSE', 'README.md', 'scripts/get-runtimes.ps1', 'crates/larp-ultrawide/CREDITS.txt',
+    foreach ($file in @('LICENSE', 'README.md', 'docs/truekeys-native.md', 'scripts/get-runtimes.ps1', 'crates/larp-ultrawide/CREDITS.txt',
         'crates/larp-gpu/d3d12ma/LICENSE.txt', 'crates/larp-gpu/d3d12ma/NOTICES.txt')) {
         Set-FixtureFile $file 'fixture'
     }
@@ -59,6 +59,7 @@ try {
         'vendor/truekeys/config/truekeys.ini','vendor/truekeys/assets/kenney/License.txt','vendor/truekeys/tools/build_icon_library.py')) {
         Set-FixtureFile $file 'fixture'
     }
+    Set-FixtureFile 'vendor/truekeys/tools/build_icon_library.py' ''
     Set-FixtureFile 'target/truekeys-assets/input_icons_truekeys.gfx' ('GFX' + ('0' * 64))
     $package = 'name = "larp-launcher"' + "`n" + 'version = "1.2.3"'
     $lock = 'launcher/src-tauri/Cargo.lock'

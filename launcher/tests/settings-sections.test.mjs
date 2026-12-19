@@ -204,6 +204,7 @@ test('binding row defaults exactly match Rust, with the non-editable enabled fla
 
 test('aim sensitivity accepts its default and Controls and Keybinds both flag disabled native input', () => {
   const s = {
+    config: { launch: { inputBackend: 'vodka' } },
     bindingsState: { ...bindingDefaults, enabled: false, keys: {} },
     boot: { singleKeyActions: [] }, bindingConflicts, keybindGroups: [], autoPadLayoutControl, icons: {},
     t, tx: t, esc: String, renderSubviewLink: () => '', renderBindingSwitch: () => '', renderChoices: () => '',

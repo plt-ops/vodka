@@ -361,7 +361,7 @@ if ($SkipBuild) {
         $isolated = Join-Path $repo 'target\tools\python\python.exe'
         $Python = if (Test-Path -LiteralPath $isolated) { $isolated } else { 'python' }
     }
-    & $Python -c 'from PIL import Image; print("TrueKeys asset compiler ready")'
+    & $Python -c "from PIL import Image; print('TrueKeys asset compiler ready')"
     if ($LASTEXITCODE -ne 0) { throw 'TrueKeys packaging requires Python with Pillow. Pass -Python <python.exe> and install Pillow 11.3.0.' }
     Invoke-Build $repo @{} { & $Python (Join-Path $repo 'vendor\truekeys\tools\build_icon_library.py') --out (Join-Path $repo 'target\truekeys-assets') }
     $dxc = Find-Dxc
