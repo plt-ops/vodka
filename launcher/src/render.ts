@@ -47,9 +47,9 @@ const TITLE_CASE: Values = {
   performance: 'Performance',
   'ultra quality': 'Ultra Quality',
   'ultra performance': 'Ultra Performance',
-  '2x': '2Ã—',
-  '3x': '3Ã—',
-  '4x': '4Ã—',
+  '2x': '2×',
+  '3x': '3×',
+  '4x': '4×',
   low: 'Low',
   medium: 'Medium',
   high: 'High',
@@ -95,7 +95,7 @@ function formatTimestamp(): string {
 }
 
 function compactGpuName(gpu: string | null | undefined): string {
-  if (!gpu) return state.hardwarePending ? t('Detectingâ€¦') : t('No GPU reported')
+  if (!gpu) return state.hardwarePending ? t('Detecting…') : t('No GPU reported')
   return gpu
     .replace(/\bNVIDIA\s+GeForce\s+/i, '')
     .replace(/\bAMD\s+Radeon\s+/i, 'Radeon ')
@@ -144,8 +144,8 @@ function frameGenerationOptions(): SegmentedOption[] {
   const fsrOnly2x = gen === 'fsr' || (!isNvidiaGpu() && gen === 'default')
   if (!xessNonIntel && !fsrOnly2x) return segmentedTitleControls.frame_generation
   const reason = fsrOnly2x
-    ? 'FSR Frame Generation supports 2Ã— only.'
-    : 'Intel XeSS Frame Generation runs at 2Ã— on NVIDIA/AMD GPUs (3Ã—/4Ã— require Intel Arc).'
+    ? 'FSR Frame Generation supports 2× only.'
+    : 'Intel XeSS Frame Generation runs at 2× on NVIDIA/AMD GPUs (3×/4× require Intel Arc).'
   return segmentedTitleControls.frame_generation.map(opt =>
     opt.value === '3x' || opt.value === '4x' ? { ...opt, disabled: true, title: reason } : opt,
   )
@@ -230,7 +230,7 @@ function neuralRenderingWarning(): string {
   if (state.config.linux || !warnNeuralRendering(settingValue('neural_rendering') === 'on',
     selectedFrameGenProvider(), settingValue('frame_generation'), state.config.launch.useMfgUnlocker)) return ''
   return `<div class="quick-runtime experimental-warning" role="note">
-    <span>${tx('With MFG Unlocker, openNR (DLSS 5) pauses automatically to prevent a known GPU hang. On RTX 40, use native 2Ã—. On RTX 20/30, use DLSS INT8 or FSR Frame Generation.')}</span>
+    <span>${tx('With MFG Unlocker, openNR (DLSS 5) pauses automatically to prevent a known GPU hang. On RTX 40, use native 2×. On RTX 20/30, use DLSS INT8 or FSR Frame Generation.')}</span>
   </div>`
 }
 
@@ -244,7 +244,7 @@ export function runtimePercent(id: string): string {
 // manual package (including a failed automatic attempt) needs a button.
 export function runtimeInstallStatus(id: string, label: string): string | undefined {
   if (state.runtimeProgress?.id === id || state.runtimeAuto?.queuedIds.includes(id)) {
-    return `${tx('Installing {0}â€¦', label)} <span data-runtime-percent="${esc(id)}">${runtimePercent(id)}</span>`
+    return `${tx('Installing {0}…', label)} <span data-runtime-percent="${esc(id)}">${runtimePercent(id)}</span>`
   }
   return state.runtimeAuto?.manages(id) ? '' : undefined
 }
@@ -278,7 +278,7 @@ function runtimeNote(id: 'dlss' | 'xess'): string {
 /** Contextual dimming rules inspired by Downhill Revived (`when` + `offHint`). */
 function getFieldDimState(key: string): { disabled: boolean; offHint?: string } {
   if (state.config?.linux?.pins && Object.hasOwn(state.config.linux.pins, key)) {
-    return { disabled: true, offHint: t('Pinned in Settings â†’ Launcher') }
+    return { disabled: true, offHint: t('Pinned in Settings → Launcher') }
   }
   if (state.config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar'].includes(key)) {
     return { disabled: true, offHint: t('SDL mode disables adaptive triggers and light bar. USB haptics still work.') }
@@ -344,7 +344,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key === 'frame_generator') {
     if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose DLSS, FSR, or XeSS.') }
     // Resolve Auto at click time so the generator and multiplier share one save.
-    if (state.hardwarePending) return { disabled: true, offHint: t('Detectingâ€¦') }
+    if (state.hardwarePending) return { disabled: true, offHint: t('Detecting…') }
   }
   if (key === 'useMfgUnlocker') {
     if (unlockerRelevant()) return { disabled: false }
@@ -360,7 +360,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
 
 function formatChoiceLabel(value: string): string {
   if (TITLE_CASE[value]) return t(TITLE_CASE[value])
-  if (/^\d+x\d+$/.test(value)) return value.replace('x', 'Ã—')
+  if (/^\d+x\d+$/.test(value)) return value.replace('x', '×')
   return t(value.charAt(0).toUpperCase() + value.slice(1))
 }
 
@@ -426,7 +426,7 @@ function formatSliderReadout(
   const clamped = Number.isFinite(num) ? Math.min(30, Math.max(0, num)) : 15
   const gammaVal = (clamped * 0.0533 + 1.6).toFixed(2)
   return {
-    text: `${clamped} Â· ${gammaVal}Î³`,
+    text: `${clamped} · ${gammaVal}γ`,
     isDefault: false,
     index: clamped,
     min: 0,
@@ -488,7 +488,7 @@ function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
     const size = renderDimensions(profile, resolution, mode, backend, isNvidiaGpu(), state.hardware, ultrawide)
     const label = mode === 'default' && size
       ? t('Auto ({0})', formatChoiceLabel(defaultUpscalerMode(profile))) : formatChoiceLabel(mode)
-    return [mode, size ? `${label} Â· \u2066${size}\u2069` : label]
+    return [mode, size ? `${label} · \u2066${size}\u2069` : label]
   })
   return `
     <div class="select-wrap">
@@ -509,7 +509,7 @@ function renderTitleSettingRow(def: Definition): string {
   const id = 'setting-' + def.key
   const desc = dim.disabled && dim.offHint ? dim.offHint
     : def.key === 'upscaler_mode' && isSeriesS() && !nativeAvailable()
-      ? 'Series S DLAA requires DLSS and a resolution up to 2560Ã—1440.'
+      ? 'Series S DLAA requires DLSS and a resolution up to 2560×1440.'
       : friendlyDescriptions[def.key] ?? (def.advanced ? '' : def.description)
 
   let controlHtml = ''
@@ -624,7 +624,7 @@ function renderLaunchFieldRow(field: LaunchFieldMeta, customControl?: string): s
         </div>
         <div class="path-input-group">
           <input class="input" id="${id}" data-path="mfgUnlocker" spellcheck="false"
-            value="${esc(strVal)}" placeholder="${tx('Auto Â· uses built-in mfg/MFGUnlocker.dll')}" title="${esc(strVal)}">
+            value="${esc(strVal)}" placeholder="${tx('Auto · uses built-in mfg/MFGUnlocker.dll')}" title="${esc(strVal)}">
           ${strVal ? `<button type="button" class="btn sm icon-only ghost" data-clear-path="mfgUnlocker" title="${tx('Clear override')}" aria-label="${tx('Clear override')}">${icons.close}</button>` : ''}
           <button type="button" class="btn sm" id="browse-mfgUnlocker" data-pick="mfgUnlocker">${icons.folder}<span>${tx('Browse')}</span></button>
         </div>
